@@ -80,4 +80,5 @@ in
   ghaf.firewall.kernel-modules.enable = true;
 
   ghaf.virtualization.crosvm.features = [ "vendor-devices" ];
+  ghaf.virtualization.crosvm.logLevel = "debug";
 }

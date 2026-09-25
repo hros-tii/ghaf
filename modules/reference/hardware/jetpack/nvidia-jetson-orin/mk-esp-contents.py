@@ -28,7 +28,7 @@ options {kernel_params}
 """
 
 LOADER_CONF = """timeout 0
-default nixos-generation-1.conf
+default nixos-generation-{generation}.conf
 console-mode keep
 """
 
@@ -109,6 +109,7 @@ def write_loader_entry(
     machine_id: str | None,
     random_seed: str | None,
     device_tree: str | None,
+    generation: int,
 ) -> None:
     entry = BOOT_ENTRY.format(
         kernel=make_efi_name(boot["kernel"]),
@@ -116,18 +117,26 @@ def write_loader_entry(
         init=boot["init"],
         kernel_params=" ".join(kernel_params),
         description=boot["label"],
-        generation=1,
+        generation=generation,
         title="NixOS",
     )
     if machine_id:
-        entry += f"machine-id {machine_id}"
+        entry += f"machine-id {machine_id}\n"
 
+    # make_efi_name() already returns an absolute path (root defaults to "/"),
+    # exactly as for the `linux`/`initrd` keys interpolated into BOOT_ENTRY.
+    # Prefixing another slash here produced `devicetree //EFI/nixos/...`, which
+    # systemd-boot turns into the malformed `\\EFI\nixos\...`.
     if device_tree:
-        dt = make_efi_name(device_tree)
-        entry += f"\ndevicetree /{dt}"
+        entry += f"devicetree {make_efi_name(device_tree)}\n"
 
-    write_file(os.path.join(esp, "loader/entries/nixos-generation-1.conf"), entry)
-    write_file(os.path.join(esp, "loader/loader.conf"), LOADER_CONF)
+    write_file(
+        os.path.join(esp, f"loader/entries/nixos-generation-{generation}.conf"), entry
+    )
+    write_file(
+        os.path.join(esp, "loader/loader.conf"),
+        LOADER_CONF.format(generation=generation),
+    )
     write_file(os.path.join(esp, "loader/entries.srel"), "type1\n")
     if random_seed:
         copy_file(random_seed, os.path.join(esp, "loader/random_seed"))
@@ -155,6 +164,7 @@ def create_esp_contents(
     machine_id: str | None,
     random_seed: str | None,
     device_tree: str | None,
+    generation: int,
 ) -> None:
     mkdir_p(output)
     boot = read_bootspec_file(toplevel)
@@ -172,7 +182,7 @@ def create_esp_contents(
     init = boot["init"]
     kernel_params.insert(0, f"init={init}")
     write_loader_entry(
-        output, boot, kernel_params, machine_id, random_seed, device_tree
+        output, boot, kernel_params, machine_id, random_seed, device_tree, generation
     )
 
 
@@ -186,6 +196,9 @@ def main() -> None:
     parser.add_argument("--random-seed", default=None, help="Random seed file")
     parser.add_argument(
         "--machine-id", default=None, help="Machine id to add to loader's entry"
+    )
+    parser.add_argument(
+        "--generation", type=int, default=1, help="Generation number of the entry"
     )
     args = parser.parse_args()
 
@@ -208,7 +221,12 @@ def main() -> None:
             sys.exit(1)
 
     create_esp_contents(
-        args.toplevel, args.output, args.machine_id, args.random_seed, args.device_tree
+        args.toplevel,
+        args.output,
+        args.machine_id,
+        args.random_seed,
+        args.device_tree,
+        args.generation,
     )
 
 

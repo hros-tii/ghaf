@@ -39,6 +39,12 @@ let
   # imported, hence attrByPath -- same approach as
   # modules/common/security/audit/rules/host.nix.
   storeIsReadOnly = lib.attrByPath [ "ghaf" "partitioning" "verity" "enable" ] false config;
+
+  espContents = config.system.build.mkESPContents or null;
+  espDtb = config.system.build.espDeviceTree or null;
+  espDtbPath = "${espDtb}/padded.dtb";
+  regenerateEsp = espContents != null && espDtb != null;
+
   ensureSystemProfile = pkgs.writeShellApplication {
     name = "ghaf-ensure-system-profile";
     runtimeInputs = [ pkgs.coreutils ];
@@ -462,23 +468,127 @@ in
       lib.getExe (
         pkgs.writeShellApplication {
           name = "install-bootloader-wrapper";
-          runtimeInputs = [ pkgs.systemd ];
+          runtimeInputs = [
+            pkgs.systemd
+            pkgs.coreutils
+            pkgs.util-linux
+            pkgs.gawk
+            pkgs.gnugrep
+          ];
           text = ''
+            esp="/boot"
             export SYSTEMD_RELAX_ESP_CHECKS=1
+
             echo "[ghaf] installing systemd-boot"
             # `install` is idempotent over an existing same-or-older loader, so
             # this fallback is for the cases it genuinely refuses: a newer
             # loader already present, ESP not found, EFI variables unwritable.
-            if ! bootctl --esp-path=/boot install; then
+            if ! bootctl --esp-path="$esp" install; then
               echo "[ghaf] bootctl install failed, attempting update" >&2
-              bootctl --esp-path=/boot update
+              bootctl --esp-path="$esp" update
             fi
+            ${lib.optionalString regenerateEsp ''
+              # Build the new generation on the rootfs first. Generating straight
+              # into the ESP would leave it unbootable if the script failed
+              # halfway.
+              staging=$(mktemp -d)
+              trap 'rm -rf "$staging"' EXIT
+
+              latest=0
+              for link in /nix/var/nix/profiles/system-*-link; do
+                if [[ ! -L "$link" ]]; then
+                  continue
+                fi
+                n=''${link#/nix/var/nix/profiles/system-}
+                n=''${n%-link}
+                if [[ "$n" -gt "$latest" ]]; then
+                  latest=$n
+                fi
+              done
+
+              generation=$((latest + 1))
+              echo "[ghaf] registering $1 as system profile generation $generation"
+              ln -sfn "$1" "/nix/var/nix/profiles/system-$generation-link"
+              ln -sfn "system-$generation-link" /nix/var/nix/profiles/system
+
+              echo "[ghaf] adding generation $generation for $1"
+              ${espContents} \
+                --toplevel "$1" \
+                --output "$staging" \
+                --device-tree ${espDtbPath} \
+                --generation "$generation"
+
+              entry="$staging/loader/entries/nixos-generation-$generation.conf"
+              if [[ ! -f "$entry" ]]; then
+                echo "[ghaf] mk-esp-contents wrote no loader entry" >&2
+                exit 1
+              fi
+
+              linux_path=$(awk '$1 == "linux" { print $2 }' "$entry")
+              if [[ -z "$linux_path" || ! -f "$staging/$linux_path" ]]; then
+                echo "[ghaf] loader entry names a kernel that was not staged: $linux_path" >&2
+                exit 1
+              fi
+
+              entries="$esp/loader/entries"
+              rm -f "$entries/nixos-generation-$generation.conf"
+
+              collect_garbage() {
+                local f
+                for f in "$esp"/EFI/nixos/*; do
+                  [[ -e "$f" ]] || continue
+                  grep -qsF "/EFI/nixos/''${f##*/}" "$entries"/nixos-generation-*.conf || rm -f "$f"
+                done
+              }
+
+              # Space required for the new generation. Don't count images shared with a previous generation
+              needed_bytes() {
+                local f total=0
+                for f in "$staging"/EFI/nixos/*; do
+                  [[ -e "$esp/EFI/nixos/''${f##*/}" ]] && continue
+                  total=$((total + $(stat -c %s "$f")))
+                done
+                # Slack for the loader binaries and FAT cluster rounding.
+                echo $((total + 4 * 1024 * 1024))
+              }
+
+              # Free space until the new generation fits (a 256 MiB ESP can fit about two generations)
+
+              collect_garbage
+
+              while [[ "$(needed_bytes)" -gt "$(df --output=avail -B1 "$esp" | tail -n1)" ]]; do
+                oldest=""
+                for e in "$entries"/nixos-generation-*.conf; do
+                  [[ -e "$e" ]] || continue
+                  n=''${e##*/nixos-generation-}
+                  n=''${n%.conf}
+                  if [[ -z "$oldest" || "$n" -lt "$oldest" ]]; then
+                    oldest=$n
+                  fi
+                done
+                if [[ -z "$oldest" ]]; then
+                  echo "[ghaf] generation $generation does not fit on $esp" >&2
+                  exit 1
+                fi
+                echo "[ghaf] removing ESP generation $oldest to make room"
+                rm -f "$entries/nixos-generation-$oldest.conf"
+                collect_garbage
+              done
+
+              cp -r "$staging/." "$esp/"
+
+              if [ ! -f "$esp/$linux_path" ]; then
+                echo "[ghaf] kernel missing from the ESP after copy: $linux_path" >&2
+                exit 1
+              fi
+            ''}
+
             # `update` exits 0 when there is nothing installed to update, so its
             # status cannot stand in for "a loader is present". Check the
             # postcondition directly, or a failed install reports success and
             # the device reboots without a bootloader.
             shopt -s nullglob
-            loaders=(/boot/EFI/systemd/systemd-boot*.efi)
+            loaders=("$esp"/EFI/systemd/systemd-boot*.efi)
             shopt -u nullglob
             if [ ''${#loaders[@]} -eq 0 ]; then
               echo "[ghaf] no systemd-boot binary in the ESP after install/update" >&2

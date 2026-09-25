@@ -48,26 +48,67 @@ let
   cfg = config.ghaf.image.sdcard;
   inherit (pkgs.stdenv.hostPlatform) efiArch;
   fdtPath = "${config.hardware.deviceTree.package}/${config.hardware.deviceTree.name}";
+
+  # systemd-stub and systemd-boot install the DTB into the EFI configuration table through
+  # EFI_DT_FIXUP_PROTOCOL, which appends `/chosen` and `reserved-memory` nodes in place.
+  # If the DTB has no space left at the end, it gets corrupted and the EFI stub rejects it.
+  # ("Invalid header detected on UEFI supplied FDT, ignoring")
+  paddedDtb =
+    pkgs.runCommand "padded-dtb"
+      {
+        nativeBuildInputs = [ pkgs.dtc ];
+      }
+      ''
+        mkdir -p $out
+        dtc -I dtb -O dtb -p ${toString cfg.dtbPadding} -o $out/padded.dtb ${fdtPath}
+      '';
+  paddedFdtPath = "${paddedDtb}/padded.dtb";
+
+  # mk-esp-contents.py is called twice: during image build and while calling `switch-to-configuration`
+  # on the device. To support cross-compiled builds we pass the python interpreter of the respective
+  # platform
+  # TODO do we really need replaceVars just to set the python string in the shbang?
+  mkESPContentWith =
+    python3:
+    pkgs.runCommand "mk-esp-contents"
+      {
+        nativeBuildInputs = [
+          pkgs.mypy
+          pkgs.python3
+        ];
+      }
+      ''
+        install -m755 ${pkgs.replaceVars ./mk-esp-contents.py { inherit python3; }} $out
+        mypy \
+          --no-implicit-optional \
+          --disallow-untyped-calls \
+          --disallow-untyped-defs \
+          $out
+      '';
 in
 {
-  imports = [ (modulesPath + "/installer/sd-card/sd-image.nix") ];
+  imports = [
+    (modulesPath + "/installer/sd-card/sd-image.nix")
+  ];
 
-  options.ghaf.image.sdcard.uki = {
-    enable = lib.mkOption {
-      type = lib.types.bool;
-      default = false;
-      description = ''
-        Populate the SD image ESP with a Unified Kernel Image (Type #2 BLS
-        entry) instead of the traditional Type #1 entries from
-        mk-esp-contents.py.
+  options.ghaf.image.sdcard = {
+    uki = {
+      enable = lib.mkOption {
+        type = lib.types.bool;
+        default = false;
+        description = ''
+          Populate the SD image ESP with a Unified Kernel Image (Type #2 BLS
+          entry) instead of the traditional Type #1 entries from
+          mk-esp-contents.py.
 
-        The UKI bundles kernel, initrd, cmdline, DTB, and os-release into a
-        single PE/COFF binary that systemd-boot discovers automatically from
-        EFI/Linux/.
+          The UKI bundles kernel, initrd, cmdline, DTB, and os-release into a
+          single PE/COFF binary that systemd-boot discovers automatically from
+          EFI/Linux/.
 
-        Note: Enabling this produces an image without bootloader-level
-        generation rollback. A single UKI is placed in the ESP.
-      '';
+          Note: Enabling this produces an image without bootloader-level
+          generation rollback. A single UKI is placed in the ESP.
+        '';
+      };
     };
 
     dtbPadding = lib.mkOption {
@@ -75,9 +116,10 @@ in
       default = 65536;
       description = ''
         Extra padding bytes added to the device tree blob.
-        systemd-stub needs room in the FDT for runtime modifications
-        (e.g. adding /chosen properties). Increase if firmware rejects
-        the DTB with "Invalid header detected on UEFI supplied FDT".
+
+        Both systemd-stub (UKI) and systemd-boot need room in the FDT for runtime modifications
+        (e.g. adding /chosen properties).
+        Increase if firmware rejects the DTB with "Invalid header detected on UEFI supplied FDT".
       '';
     };
   };
@@ -87,52 +129,18 @@ in
     hardware.enableAllHardware = lib.mkForce false;
 
     # Jetson-specific UKI build configuration
-    boot.uki.settings = lib.mkIf cfg.uki.enable (
-      let
-        # When packed in a UKI, the dtb needs some padding to avoid error:
-        # "Invalid header detected on UEFI supplied FDT"
-        # The default value of 64K for dtbPadding should be more than enough.
-        paddedDtb =
-          pkgs.runCommand "padded-dtb"
-            {
-              nativeBuildInputs = [ pkgs.dtc ];
-            }
-            ''
-              mkdir -p $out
-              dtc -I dtb -O dtb -p ${toString cfg.uki.dtbPadding} -o $out/padded.dtb ${fdtPath}
-            '';
-      in
-      {
-        UKI = {
-          DeviceTree = "${paddedDtb}/padded.dtb";
-        };
-      }
-    );
+    boot.uki.settings = lib.mkIf cfg.uki.enable {
+      UKI = {
+        DeviceTree = paddedFdtPath;
+      };
+    };
+
+    system.build.mkESPContents = mkESPContentWith pkgs.python3;
+    system.build.espDeviceTree = paddedDtb;
 
     sdImage =
       let
-        # TODO do we really need replaceVars just to set the python string in the
-        # shbang?
-        mkESPContentSource = pkgs.replaceVars ./mk-esp-contents.py {
-          inherit (pkgs.buildPackages) python3;
-        };
-        mkESPContent =
-          pkgs.runCommand "mk-esp-contents"
-            {
-              nativeBuildInputs = with pkgs; [
-                mypy
-                python3
-              ];
-            }
-            ''
-              install -m755 ${mkESPContentSource} $out
-              mypy \
-                --no-implicit-optional \
-                --disallow-untyped-calls \
-                --disallow-untyped-defs \
-                $out
-            '';
-        # fdtPath = "${config.hardware.deviceTree.package}/${config.hardware.deviceTree.name}";
+        mkESPContent = mkESPContentWith pkgs.buildPackages.python3;
       in
       {
         firmwareSize = if cfg.uki.enable then 512 else 256;
@@ -172,7 +180,7 @@ in
               ${mkESPContent} \
                 --toplevel ${config.system.build.toplevel} \
                 --output firmware/ \
-                --device-tree ${fdtPath}
+                --device-tree ${paddedFdtPath}
             '';
 
         # Register the closure in the image's Nix DB at build time.

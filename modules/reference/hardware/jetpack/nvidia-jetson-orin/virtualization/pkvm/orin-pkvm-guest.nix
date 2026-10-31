@@ -13,6 +13,8 @@ let
     kernelPatches = config.boot.kernelPatches;
 
     structuredExtraConfig = with lib.kernel; {
+      PKVM_GUEST_TO_GUEST = yes;
+      PKVM_GUEST_TO_GUEST_SELFTEST = yes;
       GOLDFISH = yes;
       BATTERY_GOLDFISH = module;
       # virtio device support

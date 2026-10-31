@@ -7,6 +7,7 @@
 {
   nvidia-jetpack7,
   fetchFromGitHub,
+  applyPatches,
   structuredExtraConfig ? { },
   argsOverride ? { },
   ...

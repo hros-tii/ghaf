@@ -7,6 +7,7 @@
 {
   nvidia-jetpack7,
   fetchFromGitHub,
+  ccacheStdenv,
   structuredExtraConfig ? { },
   argsOverride ? { },
   ...
@@ -35,6 +36,8 @@ nvidia-jetpack7.kernel.override {
       #   for the initial definition)
       # Instead we pass the argument through 'args', which doesn't inherit the nixpkgs expression.
       kernelPatches = args.kernelPatches or [ ];
+
+      stdenv = ccacheStdenv;
     }
     // argsOverride;
 }

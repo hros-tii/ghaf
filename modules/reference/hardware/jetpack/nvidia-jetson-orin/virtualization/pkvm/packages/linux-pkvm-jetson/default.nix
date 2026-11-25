@@ -35,7 +35,12 @@ nvidia-jetpack7.kernel.override {
       #   (see https://github.com/NixOS/nixpkgs/blob/2786a2a72088ecf32aea5b3ec52099e6a7cff78f/pkgs/top-level/linux-kernels.nix#L31
       #   for the initial definition)
       # Instead we pass the argument through 'args', which doesn't inherit the nixpkgs expression.
-      kernelPatches = args.kernelPatches or [ ];
+      kernelPatches = (args.kernelPatches or [ ]) ++ [
+        {
+          name = "pkvm guest: MMIO-guard-map earlycon";
+          patch = ./pkvm-guest-mmio-guard-earlycon.patch;
+        }
+      ];
 
       stdenv = ccacheStdenv;
     }

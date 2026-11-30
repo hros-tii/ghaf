@@ -899,14 +899,14 @@ in
           name = "vsock-config";
           patch = null;
           structuredExtraConfig = with lib.kernel; {
-            VHOST = yes;
-            VHOST_MENU = yes;
-            VHOST_IOTLB = yes;
-            VHOST_VSOCK = yes;
-            VSOCKETS = yes;
-            VSOCKETS_DIAG = yes;
-            VSOCKETS_LOOPBACK = yes;
-            VIRTIO_VSOCKETS_COMMON = yes;
+            VHOST = lib.mkDefault yes;
+            VHOST_MENU = lib.mkDefault yes;
+            VHOST_IOTLB = lib.mkDefault yes;
+            VHOST_VSOCK = lib.mkDefault yes;
+            VSOCKETS = lib.mkDefault yes;
+            VSOCKETS_DIAG = lib.mkDefault yes;
+            VSOCKETS_LOOPBACK = lib.mkDefault yes;
+            VIRTIO_VSOCKETS_COMMON = lib.mkDefault yes;
           };
         }
         {

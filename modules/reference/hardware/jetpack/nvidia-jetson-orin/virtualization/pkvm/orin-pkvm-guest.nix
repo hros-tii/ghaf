@@ -10,9 +10,11 @@ let
   jetsonKernelDrv = pkgs.callPackage ./packages/linux-pkvm-jetson {
     argsOverride.defconfig = "guest_defconfig";
 
+    kernelPatches = config.boot.kernelPatches;
+
     structuredExtraConfig = with lib.kernel; {
-      GOLDFISH = lib.kernel.yes;
-      BATTERY_GOLDFISH = lib.kernel.module;
+      GOLDFISH = yes;
+      BATTERY_GOLDFISH = module;
       # virtio device support
       VSOCKETS = yes;
       VSOCKETS_LOOPBACK = yes;
@@ -74,6 +76,8 @@ in
     "virtio_console"
     "vsock"
   ];
+
+  ghaf.firewall.kernel-modules.enable = true;
 
   ghaf.virtualization.crosvm.features = [ "vendor-devices" ];
 }

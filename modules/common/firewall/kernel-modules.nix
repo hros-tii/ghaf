@@ -48,9 +48,12 @@ in
           NETFILTER_XT_MATCH_COMMENT = module;
           NETFILTER_XT_SET = module;
           NETFILTER_XT_MATCH_SOCKET = module;
+          NETFILTER_XT_MATCH_IPRANGE = module;
           NETFILTER_XT_MATCH_MARK = module;
           NETFILTER_XT_MATCH_STATE = module;
+          NETFILTER_XT_MATCH_CONNLIMIT = module;
           NETFILTER_XT_MATCH_CONNMARK = module;
+          NETFILTER_XTABLES_LEGACY = yes;
 
           IP_SET = module;
           IP_SET_HASH_IP = module;
@@ -116,6 +119,17 @@ in
           NFT_MASQ = module;
           NFT_NAT = module;
           NFT_REJECT = module;
+
+          IP_NF_NAT = module;
+          IP_NF_TARGET_MASQUERADE = module;
+          IP6_NF_TARGET_MASQUERADE = module;
+          IP_NF_TARGET_REDIRECT = module;
+          IP6_NF_TARGET_REDIRECT = module;
+          IP_NF_TARGET_REJECT = module;
+          IP6_NF_TARGET_REJECT = module;
+          IP_NF_MATCH_RPFILTER = module;
+          IP6_NF_MATCH_RPFILTER = module;
+          IP_NF_MATCH_TTL = module;
         };
       }
     ];

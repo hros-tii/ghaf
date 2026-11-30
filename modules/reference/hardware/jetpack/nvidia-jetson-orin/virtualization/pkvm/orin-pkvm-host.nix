@@ -13,12 +13,26 @@ let
   kernelDrv = pkgs.callPackage ./packages/linux-pkvm-jetson {
     argsOverride.defconfig = "debug_defconfig";
 
+    # forward patches from host config
+    kernelPatches = config.boot.kernelPatches;
+
     structuredExtraConfig = with lib.kernel; {
       VIRTIO_FS = module;
+      VIRTIO_VSOCKETS = module;
+      VIRTIO_VSOCKETS_COMMON = module;
+      VSOCKETS = module;
+      VSOCKETS_DIAG = module;
+      VSOCKETS_LOOPBACK = module;
+      VHOST = module;
+      VHOST_IOTLB = module;
+      VHOST_VSOCK = module;
+      VHOST_NET = module;
+      # TPM
       TCG_TIS = module;
+      # Wi-Fi card
       RTW89 = module;
       RTW89_8852CE = module;
-      # PCIe device assignment
+      # PCIe pKVM device assignment
       PKVM_GUEST_SELF_ASSIGN_DEVICE = yes;
 
       TEGRA_BPMP = yes;

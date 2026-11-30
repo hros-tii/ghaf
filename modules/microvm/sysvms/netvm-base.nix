@@ -260,6 +260,8 @@ in
     optimize.enable = false;
     vcpu = lib.mkDefault 2;
     mem = lib.mkDefault 1024;
+    vsock.cid = hostConfig.networking.thisVm.cid or 30;
+
     shares = [
       {
         tag = "ghaf-common";

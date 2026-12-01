@@ -25,8 +25,8 @@ nvidia-jetpack7.kernel.override {
       src = fetchFromGitHub {
         owner = "tiiuae";
         repo = "linux-pkvm-jetson";
-        rev = "e525c57af4a8dc4510c75b7af970197bf6bebcfa"; # pkvm-stable-dev - 1-12-2026
-        hash = "sha256-06lQSDnHcB7lXRm7g2w0hJ4RAaGqy2VL29ya1IvmjLk=";
+        rev = "8f357b7a4239162f8220b62b08c9aca1455a5891"; # pkvm-stable-dev - 1-12-2026
+        hash = "sha256-ns5PU7hZ3IEfQjjvHzq/PWoXEJ3sfD8OeoKQaqxxuvQ=";
       };
 
       # If kernelPatches is passed as a named argument, it causes an error when the caller doesn't

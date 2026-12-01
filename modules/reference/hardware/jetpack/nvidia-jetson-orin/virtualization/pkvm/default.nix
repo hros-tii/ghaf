@@ -66,7 +66,7 @@
           adminvm.extraModules = [
             guestConfig
             (import ./pvmfw-vm.nix "admin-vm")
-            (import ./g2g-ollama.nix "client")
+            (import ./g2g-llm.nix "client")
             {
               microvm.kernelParams = [
                 "ignore_loglevel"
@@ -78,8 +78,7 @@
           guivm.extraModules = [
             guestConfig
             (import ./pvmfw-vm.nix "gui-vm")
-            (import ./g2g-ollama.nix "server")
-            ./ollama-gui-vm.nix
+            (import ./g2g-llm.nix "server")
             {
               microvm.kernelParams = [
               ];

@@ -1,32 +1,16 @@
 // SPDX-FileCopyrightText: 2022-2026 TII (SSRC) and the Ghaf contributors
 // SPDX-License-Identifier: Apache-2.0
 //
-// g2g-llm-server: the LLM of the GPU VM for app VMs, over libg2g, with no HTTP.
-// It keeps one vision-language model on the GPU (llama.cpp: libllama for the
-// text, libmtmd for images and video) and answers one request per channel:
-// a prompt with at most one image or video, answered token by token. Nothing
-// else is reachable: no model management, no settings, no network port.
-//
-//   g2g-llm-server -m model.gguf -j mmproj.gguf [-c ctx] [-g gpu-layers]
-//                  [-f video-fps] [-p peers]
-//
-// Media files come from another VM and are untrusted: they are decoded by
-// stb_image or by an ffmpeg subprocess (video), so run this as an unprivileged,
-// sandboxed service. Every request starts from an empty context, so one
-// request cannot see or steer another.
+// The model of one g2g-llm worker. See engine.h.
 #define _GNU_SOURCE
 #include <errno.h>
-#include <getopt.h>
-#include <stdarg.h>
-#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
 #include <unistd.h>
 
-#include "g2g.h"
-#include "proto.h"
+#include "engine.h"
 
 #ifndef G2G_LLM_FAKE
 #include "ggml-backend.h"
@@ -35,28 +19,13 @@
 #include "mtmd.h"
 #endif
 
-#define RECV_MS		30000	/* each record of a request */
-#define SEND_MS		30000
-#define DRAIN_MS	5000	/* after 'E', for the client to close */
-
-struct opts {
-	const char *model, *mmproj, *peers;
-	int n_ctx, n_gpu_layers;
-	float fps;
-};
-
-/* Called for every piece of the answer; nonzero stops the generation. */
-typedef int (*emit_fn)(void *arg, const char *piece, size_t len);
-
-static inline double now_ms(void)
+double now_ms(void)
 {
 	struct timespec t;
 
 	clock_gettime(CLOCK_MONOTONIC, &t);
 	return t.tv_sec * 1e3 + t.tv_nsec / 1e6;
 }
-
-/* --- the model --------------------------------------------------------------- */
 
 #ifndef G2G_LLM_FAKE
 
@@ -79,7 +48,7 @@ static void log_cb(enum ggml_log_level level, const char *text, void *user)
 		fputs(text, stderr);
 }
 
-static int engine_init(const struct opts *o)
+int engine_init(const struct engine_opts *o)
 {
 	struct llama_model_params mp = llama_model_default_params();
 	struct llama_context_params cp = llama_context_default_params();
@@ -174,7 +143,7 @@ static int format_chat(const char *prompt, size_t plen, int with_media)
 	return n < 0 ? -ENOTSUP : n;
 }
 
-static int engine_run(const char *prompt, size_t plen, const uint8_t *media, size_t mlen,
+int engine_run(const char *prompt, size_t plen, const uint8_t *media, size_t mlen,
 		      uint32_t max_tokens, emit_fn emit, void *arg, struct llm_done *done,
 		      char *err, size_t errlen)
 {
@@ -258,18 +227,21 @@ out:
 	return ret;
 }
 
+
 #else /* G2G_LLM_FAKE: for tests, answers with what it got */
 
-static int engine_init(const struct opts *o)
+int engine_init(const struct engine_opts *o)
 {
 	(void)o;
 	return 0;
 }
 
-static int engine_run(const char *prompt, size_t plen, const uint8_t *media, size_t mlen,
-		      uint32_t max_tokens, emit_fn emit, void *arg, struct llm_done *done,
-		      char *err, size_t errlen)
+/* "error..." fails; "slow..." takes 20 ms per piece, to see workers overlap. */
+int engine_run(const char *prompt, size_t plen, const uint8_t *media, size_t mlen,
+	       uint32_t max_tokens, emit_fn emit, void *arg, struct llm_done *done,
+	       char *err, size_t errlen)
 {
+	int slow = plen >= 4 && !memcmp(prompt, "slow", 4);
 	char line[128];
 	uint32_t sum = 0;
 
@@ -282,177 +254,14 @@ static int engine_run(const char *prompt, size_t plen, const uint8_t *media, siz
 	snprintf(line, sizeof(line), "media %zu bytes, sum %08x; prompt: ", mlen, sum);
 	if (emit(arg, line, strlen(line)))
 		return -EPIPE;
-	for (size_t i = 0; i < plen && done->n_gen < max_tokens; i += 3, done->n_gen++)
+	for (size_t i = 0; i < plen && done->n_gen < max_tokens; i += 3, done->n_gen++) {
+		if (slow)
+			usleep(20000);
 		if (emit(arg, prompt + i, plen - i < 3 ? plen - i : 3))
 			return -EPIPE;
+	}
 	done->n_prompt = plen;
 	return 0;
 }
 
 #endif
-
-/* --- the channel --------------------------------------------------------------- */
-
-static uint8_t *rec, *tx;
-
-static int send_rec(struct g2g_chan *c, char type, const void *data, size_t len)
-{
-	size_t max = g2g_chan_max_record(c) - 1;
-
-	do {
-		size_t n = len < max ? len : max;
-
-		tx[0] = type;
-		memcpy(tx + 1, data, n);
-		if (g2g_chan_send(c, tx, n + 1, SEND_MS))
-			return -EPIPE;
-		data = (const char *)data + n;
-		len -= n;
-	} while (len);
-	return 0;
-}
-
-static int emit_text(void *arg, const char *piece, size_t len)
-{
-	return send_rec(arg, REC_TEXT, piece, len);
-}
-
-static int fail(struct g2g_chan *c, int status, const char *fmt, ...)
-{
-	struct llm_done done = { .status = status };
-	char msg[256];
-	va_list ap;
-
-	va_start(ap, fmt);
-	vsnprintf(msg, sizeof(msg), fmt, ap);
-	va_end(ap);
-	fprintf(stderr, "g2g-llm: request from %s: %s\n", g2g_chan_peer(c), msg);
-	if (send_rec(c, REC_ERROR, msg, strlen(msg)) || send_rec(c, REC_END, &done, sizeof(done)))
-		return -EPIPE;
-	return 0;
-}
-
-/* Serves one request. Returns 0 if the client should close the channel. */
-static int serve(struct g2g_chan *c)
-{
-	struct llm_req req;
-	struct llm_done done = { 0 };
-	char *prompt = NULL, err[256] = "";
-	uint8_t *media = NULL;
-	size_t got = 0;
-	ssize_t r;
-	int ret;
-
-	r = g2g_chan_recv(c, rec, G2G_MAX_RECORD, RECV_MS);
-	if (r != (ssize_t)sizeof(req) || memcmp(rec, LLM_MAGIC, 8)) {
-		fprintf(stderr, "g2g-llm: request from %s: not a g2g-llm request\n",
-			g2g_chan_peer(c));
-		return -EPROTO;
-	}
-	memcpy(&req, rec, sizeof(req));
-	if (!req.max_tokens || req.max_tokens > LLM_MAX_TOKENS)
-		return fail(c, -EINVAL, "max_tokens must be 1..%u", LLM_MAX_TOKENS);
-	if (!req.prompt_len || req.prompt_len > LLM_MAX_PROMPT)
-		return fail(c, -EINVAL, "the prompt must be 1..%u bytes", LLM_MAX_PROMPT);
-	if (req.media_len > LLM_MAX_MEDIA)
-		return fail(c, -EINVAL, "the media must be at most %u bytes", LLM_MAX_MEDIA);
-
-	prompt = malloc(req.prompt_len);
-	media = req.media_len ? malloc(req.media_len) : NULL;
-	if (!prompt || (req.media_len && !media)) {
-		ret = fail(c, -ENOMEM, "out of memory");
-		goto out;
-	}
-	r = g2g_chan_recv(c, prompt, req.prompt_len, RECV_MS);
-	if (r != req.prompt_len) {
-		ret = -EPROTO;
-		goto out;
-	}
-	while (got < req.media_len) {
-		r = g2g_chan_recv(c, media + got, req.media_len - got, RECV_MS);
-		if (r <= 0) {
-			ret = -EPROTO;
-			goto out;
-		}
-		got += r;
-	}
-
-	ret = engine_run(prompt, req.prompt_len, media, req.media_len, req.max_tokens, emit_text,
-			 c, &done, err, sizeof(err));
-	if (ret == -EPIPE)
-		goto out;
-	if (ret) {
-		ret = fail(c, ret, "%s", err);
-		goto out;
-	}
-	fprintf(stderr, "g2g-llm: request from %s: %zu bytes of media, %u prompt tokens in %u ms, "
-		"%u generated in %u ms (%.1f tokens/s)\n", g2g_chan_peer(c), (size_t)req.media_len,
-		done.n_prompt, done.prompt_ms, done.n_gen, done.gen_ms,
-		done.gen_ms ? done.n_gen * 1e3 / done.gen_ms : 0.0);
-	ret = send_rec(c, REC_END, &done, sizeof(done));
-out:
-	free(prompt);
-	free(media);
-	return ret;
-}
-
-static int usage(void)
-{
-	fprintf(stderr, "usage: g2g-llm-server -m model.gguf -j mmproj.gguf [-c ctx] [-g gpu-layers]\n"
-			"                      [-f video-fps] [-p peers]\n");
-	return 2;
-}
-
-#ifdef G2G_LLM_TEST
-int llm_server_main(int argc, char **argv)
-#else
-int main(int argc, char **argv)
-#endif
-{
-	struct opts o = { .peers = G2G_PEERS_DEFAULT, .n_ctx = 8192, .n_gpu_layers = 99,
-			  .fps = 1.0f };
-	struct g2g *g;
-	int opt, ret;
-
-	while ((opt = getopt(argc, argv, "m:j:c:g:f:p:")) != -1) {
-		switch (opt) {
-		case 'm': o.model = optarg; break;
-		case 'j': o.mmproj = optarg; break;
-		case 'c': o.n_ctx = atoi(optarg); break;
-		case 'g': o.n_gpu_layers = atoi(optarg); break;
-		case 'f': o.fps = atof(optarg); break;
-		case 'p': o.peers = optarg; break;
-		default: return usage();
-		}
-	}
-#ifndef G2G_LLM_FAKE
-	if (!o.model || !o.mmproj || o.n_ctx < 512)
-		return usage();
-#endif
-	rec = malloc(G2G_MAX_RECORD);
-	tx = malloc(G2G_MAX_RECORD);
-	if (!rec || !tx || engine_init(&o))
-		return 1;
-	ret = g2g_open(&g, o.peers);
-	if (ret) {
-		fprintf(stderr, "g2g_open: %s\n", strerror(-ret));
-		return 1;
-	}
-	fprintf(stderr, "g2g-llm: waiting for requests\n");
-	for (;;) {
-		struct g2g_chan *c;
-
-		ret = g2g_chan_listen(g, &c, -1);
-		if (ret) {
-			fprintf(stderr, "g2g-llm: listen: %s\n", strerror(-ret));
-			sleep(1);
-			continue;
-		}
-		if (!serve(c)) {
-			/* Let the client read everything and close first. */
-			while (g2g_chan_recv(c, rec, G2G_MAX_RECORD, DRAIN_MS) >= 0)
-				;
-		}
-		g2g_chan_close(c);
-	}
-}

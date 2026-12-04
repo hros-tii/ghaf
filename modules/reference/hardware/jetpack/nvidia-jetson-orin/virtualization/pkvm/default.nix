@@ -55,6 +55,7 @@
           netvm.extraModules = [
             guestConfig
             (import ./pvmfw-vm.nix "net-vm")
+            (import ./g2g-llm.nix "client")
             {
               microvm.kernelParams = [
                 "ignore_loglevel"
@@ -79,6 +80,7 @@
             guestConfig
             (import ./pvmfw-vm.nix "gui-vm")
             (import ./g2g-llm.nix "server")
+            { ghaf.g2gLlm.clients = [ "admin-vm" "net-vm" ]; }
             {
               microvm.kernelParams = [
               ];

@@ -52,9 +52,40 @@
           # and any leftover sliver would be ordinary non-identity memory.
           guivm.mem = 13312;
 
-          netvm.extraModules = [ guestConfig ];
-          adminvm.extraModules = [ guestConfig ];
-          guivm.extraModules = [ guestConfig ];
+          netvm.extraModules = [
+            guestConfig
+            (import ./pvmfw-vm.nix "net-vm")
+            (import ./g2g-llm.nix "client")
+            {
+              microvm.kernelParams = [
+                "ignore_loglevel"
+                "earlycon=uart8250,mmio,0x3f8"
+                "keep_bootcon"
+              ];
+            }
+          ];
+          adminvm.extraModules = [
+            guestConfig
+            (import ./pvmfw-vm.nix "admin-vm")
+            (import ./g2g-llm.nix "client")
+            {
+              microvm.kernelParams = [
+                "ignore_loglevel"
+                "earlycon=uart8250,mmio,0x3f8"
+                "keep_bootcon"
+              ];
+            }
+          ];
+          guivm.extraModules = [
+            guestConfig
+            (import ./pvmfw-vm.nix "gui-vm")
+            (import ./g2g-llm.nix "server")
+            { ghaf.g2gLlm.clients = [ "admin-vm" "net-vm" ]; }
+            {
+              microvm.kernelParams = [
+              ];
+            }
+          ];
         };
         appvms = {
           chromium.extraModules = [ guestConfig ];

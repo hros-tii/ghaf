@@ -1,0 +1,24 @@
+[package]
+name = "g2g"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+description = "Guest-to-guest channels between protected pKVM VMs, and the services built on them"
+
+[lib]
+# staticlib: only for the mock tests, which link it into a C test program.
+crate-type = ["rlib", "staticlib"]
+
+[features]
+# Route the device calls to the C mock (libg2g-test/mock.c) instead of the kernel.
+mock = []
+
+[dependencies]
+libc = "0.2"
+
+[[bin]]
+name = "g2g-llm-listener"
+path = "src/bin/g2g-llm-listener.rs"
+
+[profile.release]
+panic = "abort"

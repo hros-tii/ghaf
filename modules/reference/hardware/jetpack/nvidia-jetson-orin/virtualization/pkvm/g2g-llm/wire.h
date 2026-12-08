@@ -19,7 +19,8 @@
  *   'A'              the client is gone: stop, and still end with 'E'.
  *
  * The worker never touches g2g, and the listener never touches the model or
- * the GPU.
+ * the GPU. The listener is in Rust (g2g-rs/src/llm_listener.rs), which keeps
+ * its own copy of these constants: change both together.
  */
 #ifndef G2G_LLM_WIRE_H
 #define G2G_LLM_WIRE_H

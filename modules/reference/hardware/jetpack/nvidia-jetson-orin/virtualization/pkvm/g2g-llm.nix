@@ -4,8 +4,9 @@
 # The LLM of the GPU VM for app VMs, over g2g, without HTTP.
 #
 #   role = "server": the GPU VM.
-#     g2g-llm.service              the listener: the only process with g2g
-#                                  (one mailbox per VM). No GPU, no model.
+#     g2g-llm.service              the listener (Rust, ./g2g-rs): the only
+#                                  process with g2g (one mailbox per VM).
+#                                  No GPU, no model.
 #     g2g-llm-worker-<vm>.service  one per client VM in ghaf.g2gLlm.clients:
 #                                  its own user, its own copy of the model on
 #                                  its own CUDA context, no g2g. VMs are served
@@ -27,6 +28,7 @@ role:
 }:
 let
   g2gLlm = pkgs.callPackage ./g2g-llm { };
+  g2gRs = pkgs.callPackage ./g2g-rs { };
   state = "/var/lib/g2g-llm";
   inherit (config.ghaf.g2gLlm) clients;
   workerUser = vm: "g2g-llm-w-${vm}";
@@ -79,7 +81,7 @@ in
           wantedBy = [ "multi-user.target" ];
           serviceConfig = sandbox // {
             ExecStart = lib.concatStringsSep " " (
-              [ "${g2gLlm}/bin/g2g-llm-listener" ] ++ map (vm: "-w ${vm}=${workerUser vm}") clients
+              [ "${g2gRs}/bin/g2g-llm-listener" ] ++ map (vm: "-w ${vm}=${workerUser vm}") clients
             );
             User = "g2g-llm";
             Group = "g2g-llm";

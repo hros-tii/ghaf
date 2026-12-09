@@ -1,18 +1,17 @@
 # SPDX-FileCopyrightText: 2022-2026 TII (SSRC) and the Ghaf contributors
 # SPDX-License-Identifier: Apache-2.0
 #
-# g2g-llm: the GPU VM's LLM for app VMs over libg2g, without HTTP.
+# g2g-llm: the GPU VM's LLM for app VMs over g2g, without HTTP.
 #   out:    bin/g2g-llm-worker    one per client VM: llama.cpp (libllama +
 #                                 libmtmd) with CUDA, its own GPU context
-#   client: bin/g2g-llm-ask       for app VMs; needs nothing from llama.cpp, so
-#                                 its closure has no CUDA libraries
+#   client: bin/g2g-llm-ask       for app VMs; talks to the VM's g2g-broker,
+#                                 so it links nothing but libc
 # The listener, the one process that owns /dev/pkvm-g2g in the GPU VM, is in
 # Rust: ../g2g-rs (g2g-llm-listener). It speaks wire.h with the workers.
 # llama.cpp's headers come from its source, the same version as its libraries.
 # Its GPU backend (libggml-cuda.so) is loaded at run time from its bin/.
 {
   stdenv,
-  openssl,
   llama-cpp-cuda,
 }:
 stdenv.mkDerivation {
@@ -23,22 +22,17 @@ stdenv.mkDerivation {
     "out"
     "client"
   ];
-  buildInputs = [
-    openssl
-    llama-cpp-cuda
-  ];
+  buildInputs = [ llama-cpp-cuda ];
   dontConfigure = true;
   buildPhase = ''
     runHook preBuild
-    L=${../libg2g}
     S=${llama-cpp-cuda.src}
-    CFLAGS="-O2 -Wall -Wextra -I$L"
-    $CC $CFLAGS -fvisibility=hidden -c $L/g2g.c -o g2g.o
+    CFLAGS="-O2 -Wall -Wextra"
     $CC $CFLAGS -I$S/include -I$S/ggml/include -I$S/tools/mtmd \
       -DG2G_GGML_BACKEND_DIR='"${llama-cpp-cuda}/bin"' \
       -o g2g-llm-worker worker.c engine.c \
       -L${llama-cpp-cuda}/lib -lmtmd -lllama -lggml -lggml-base
-    $CC $CFLAGS -o g2g-llm-ask ask.c g2g.o -lcrypto
+    $CC $CFLAGS -I${../g2g-rs/include} -o g2g-llm-ask ask.c
     runHook postBuild
   '';
   installPhase = ''

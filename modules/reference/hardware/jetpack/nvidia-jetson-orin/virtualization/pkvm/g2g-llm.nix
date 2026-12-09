@@ -12,7 +12,9 @@
 #                                  its own CUDA context, no g2g. VMs are served
 #                                  in parallel and never share a process or a
 #                                  GPU context.
-#   role = "client": an app VM. g2g-llm-ask, run by its users (group g2g).
+#   role = "client": an app VM. g2g-llm-ask, run by its users (group
+#     g2g-apps), goes through the VM's g2g-broker (g2g-broker.nix): apps
+#     never touch /dev/pkvm-g2g, and several can ask at once.
 #
 # The model is not in the image: put model.gguf and mmproj.gguf in
 # /var/lib/g2g-llm, and the workers start as soon as mmproj.gguf appears.
@@ -44,7 +46,7 @@ let
   };
 in
 {
-  imports = [ ./g2g-access.nix ];
+  imports = [ ./g2g-access.nix ] ++ (if role == "client" then [ ./g2g-broker.nix ] else [ ]);
 
   options.ghaf.g2gLlm.clients = lib.mkOption {
     type = lib.types.listOf (lib.types.strMatching "[a-z0-9-]{1,20}");
@@ -139,7 +141,7 @@ in
 
     (lib.mkIf (role == "client") {
       environment.systemPackages = [ g2gLlm.client ];
-      users.users.ghaf.extraGroups = [ "g2g" ];
+      users.users.ghaf.extraGroups = [ "g2g-apps" ];
     })
   ];
 }

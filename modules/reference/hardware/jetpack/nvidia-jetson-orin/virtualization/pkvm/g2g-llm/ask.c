@@ -1,10 +1,13 @@
 // SPDX-FileCopyrightText: 2022-2026 TII (SSRC) and the Ghaf contributors
 // SPDX-License-Identifier: Apache-2.0
 //
-// g2g-llm-ask: ask the LLM of the GPU VM over libg2g. Prints the answer as it
-// is generated, and the timings on stderr.
+// g2g-llm-ask: ask the LLM of the GPU VM over g2g. Prints the answer as it is
+// generated, and the timings on stderr.
 //
-//   g2g-llm-ask [-m image-or-video] [-n max-tokens] [-s server] [-p peers] prompt...
+//   g2g-llm-ask [-m image-or-video] [-n max-tokens] [-s server] [-b broker-socket] prompt...
+//
+// It goes through this VM's g2g-broker (g2g-broker.h), so it needs no g2g
+// library and no access to /dev/pkvm-g2g: only to the broker's socket.
 #define _GNU_SOURCE
 #include <errno.h>
 #include <stdint.h>
@@ -13,12 +16,10 @@
 #include <string.h>
 #include <unistd.h>
 
-#include "g2g.h"
+#include "g2g-broker.h"
 #include "proto.h"
 
-#define CONNECT_MS	10000
-#define SEND_MS		30000
-#define ANSWER_MS	300000	/* reading a long video can take a while */
+#define IO_MS		300000	/* reading a long video can take a while */
 
 static int read_file(const char *path, uint8_t **buf, size_t *len)
 {
@@ -45,13 +46,11 @@ static int read_file(const char *path, uint8_t **buf, size_t *len)
 	return 0;
 }
 
-static int send_all(struct g2g_chan *c, const uint8_t *p, size_t len)
+static int send_all(int c, uint32_t max, const uint8_t *p, size_t len)
 {
-	size_t max = g2g_chan_max_record(c);
-
 	while (len) {
 		size_t n = len < max ? len : max;
-		int ret = g2g_chan_send(c, p, n, SEND_MS);
+		int ret = g2g_broker_send(c, p, n);
 
 		if (ret)
 			return ret;
@@ -62,27 +61,27 @@ static int send_all(struct g2g_chan *c, const uint8_t *p, size_t len)
 }
 
 /* Sends one request and prints the answer; returns the server's status. */
-static int ask(struct g2g_chan *c, const char *prompt, const uint8_t *media, size_t mlen,
+static int ask(int c, uint32_t max, const char *prompt, const uint8_t *media, size_t mlen,
 	       uint32_t max_tokens)
 {
 	struct llm_req req = { .max_tokens = max_tokens, .prompt_len = strlen(prompt),
 			       .media_len = mlen };
-	uint8_t *buf = malloc(G2G_MAX_RECORD);
+	uint8_t *buf = malloc(max);
 	int ret;
 
 	if (!buf)
 		return -ENOMEM;
 	memcpy(req.magic, LLM_MAGIC, 8);
-	ret = g2g_chan_send(c, &req, sizeof(req), SEND_MS);
+	ret = g2g_broker_send(c, &req, sizeof(req));
 	if (!ret)
-		ret = g2g_chan_send(c, prompt, req.prompt_len, SEND_MS);
+		ret = g2g_broker_send(c, prompt, req.prompt_len);
 	if (!ret)
-		ret = send_all(c, media, mlen);
+		ret = send_all(c, max, media, mlen);
 	if (ret)
 		goto out;
 
 	for (;;) {
-		ssize_t r = g2g_chan_recv(c, buf, G2G_MAX_RECORD, ANSWER_MS);
+		ssize_t r = g2g_broker_recv(c, buf, max);
 		struct llm_done done;
 
 		if (r < 1) {
@@ -117,7 +116,7 @@ out:
 static int usage(void)
 {
 	fprintf(stderr, "usage: g2g-llm-ask [-m image-or-video] [-n max-tokens] [-s server] "
-			"[-p peers] prompt...\n");
+			"[-b broker-socket] prompt...\n");
 	return 2;
 }
 
@@ -127,22 +126,21 @@ int llm_ask_main(int argc, char **argv)
 int main(int argc, char **argv)
 #endif
 {
-	const char *peers = G2G_PEERS_DEFAULT, *server = LLM_SERVER, *media_path = NULL;
+	const char *broker = NULL, *server = LLM_SERVER, *media_path = NULL;
 	uint32_t max_tokens = LLM_DEFAULT_TOKENS;
 	uint8_t *media = NULL;
 	size_t mlen = 0, plen = 0;
 	char *prompt;
-	struct g2g *g;
-	struct g2g_chan *c;
-	int opt, ret;
+	uint32_t max = 0;
+	int opt, ret, c;
 
 	optind = 1;
-	while ((opt = getopt(argc, argv, "m:n:s:p:")) != -1) {
+	while ((opt = getopt(argc, argv, "m:n:s:b:")) != -1) {
 		switch (opt) {
 		case 'm': media_path = optarg; break;
 		case 'n': max_tokens = strtoul(optarg, NULL, 0); break;
 		case 's': server = optarg; break;
-		case 'p': peers = optarg; break;
+		case 'b': broker = optarg; break;
 		default: return usage();
 		}
 	}
@@ -167,22 +165,15 @@ int main(int argc, char **argv)
 		}
 	}
 
-	ret = g2g_open(&g, peers);
-	if (ret) {
-		fprintf(stderr, "g2g_open: %s\n", strerror(-ret));
+	c = g2g_broker_connect(broker, server, LLM_PAGES, IO_MS, &max);
+	if (c < 0) {
+		fprintf(stderr, "no channel to %s: %s\n", server, strerror(-c));
 		return 1;
 	}
-	ret = g2g_chan_connect(g, server, LLM_PAGES, &c, CONNECT_MS);
-	if (ret) {
-		fprintf(stderr, "no channel to %s: %s\n", server, strerror(-ret));
-		g2g_close(g);
-		return 1;
-	}
-	ret = ask(c, prompt, media, mlen, max_tokens);
+	ret = ask(c, max, prompt, media, mlen, max_tokens);
 	if (ret && ret != -EINVAL && ret != -E2BIG && ret != -ENOTSUP)
 		fprintf(stderr, "%s\n", strerror(-ret));
-	g2g_chan_close(c);
-	g2g_close(g);
+	close(c);
 	free(prompt);
 	free(media);
 	return ret ? 1 : 0;

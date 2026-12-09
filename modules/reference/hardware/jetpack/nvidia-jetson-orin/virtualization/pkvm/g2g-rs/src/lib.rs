@@ -27,6 +27,7 @@
 //! Errors are negative errno values (`-libc::ETIMEDOUT`, `-libc::EPIPE`, ...),
 //! as in libg2g.
 
+pub mod broker;
 pub mod dice;
 pub mod llm_listener;
 pub mod ring;
@@ -497,6 +498,24 @@ impl G2g {
     /// Client: offers the listed peer `name` a channel of `nr_pages` pages
     /// (2..512) and waits for it to be accepted. timeout_ms < 0 waits forever.
     pub fn connect(&mut self, name: &str, nr_pages: u32, timeout_ms: i32) -> Result<ChanId, i32> {
+        let c = self.connect_begin(name, nr_pages)?;
+        let mut w = Waiter::new(timeout_ms);
+        loop {
+            let r = match self.connect_poll(c) {
+                Ok(true) => return Ok(c),
+                Ok(false) => w.step(),
+                Err(e) => Err(e),
+            };
+            if let Err(e) = r {
+                self.close(c); // the server may have mapped it already
+                return Err(e);
+            }
+        }
+    }
+
+    /// Client, without waiting: offers the channel and sends OPEN. Then call
+    /// [`G2g::connect_poll`] until it is accepted, or [`G2g::close`] to give up.
+    pub fn connect_begin(&mut self, name: &str, nr_pages: u32) -> Result<ChanId, i32> {
         let peer = self.find_peer_name(name).ok_or(-libc::ENOENT)?;
         if !(2..=sys::MAX_PAGES).contains(&(nr_pages as u64)) {
             return Err(-libc::EINVAL);
@@ -514,22 +533,29 @@ impl G2g {
         unsafe { sys::ioctl(self.fd, sys::IOC_OFFER, &mut o) }?;
         let i = self.chan_new(peer, remote, true, o.handle, nr_pages as u64);
         let id = self.chans[i].id;
-        let ret = self.connect_mapped(i, o.mmap_offset, timeout_ms);
-        match ret {
-            Ok(()) => Ok(id),
-            Err((e, opened)) => {
-                let i = self.idx(id);
-                self.chan_shutdown(i, opened); // the server may have mapped it already
-                self.chans.remove(i);
-                Err(e)
-            }
+        if let Err(e) = self.connect_mapped(i, o.mmap_offset) {
+            let i = self.idx(id);
+            self.chan_shutdown(i, false);
+            self.chans.remove(i);
+            return Err(e);
         }
+        Ok(id)
     }
 
-    fn connect_mapped(&mut self, i: usize, off: u64, timeout_ms: i32) -> Result<(), (i32, bool)> {
+    /// Client: Ok(true) once the server has accepted, Ok(false) not yet.
+    /// An error means the channel failed; [`G2g::close`] it.
+    pub fn connect_poll(&mut self, c: ChanId) -> Result<bool, i32> {
+        let i = self.idx(c);
+        if self.chans[i].ready {
+            return Ok(true);
+        }
+        self.chan_check(i)?;
+        Ok(self.chans[i].ready)
+    }
+
+    fn connect_mapped(&mut self, i: usize, off: u64) -> Result<(), i32> {
         let len = self.chans[i].len();
-        let base = sys::mmap_shared(len, libc::PROT_READ | libc::PROT_WRITE, self.fd, off)
-            .map_err(|e| (e, false))?;
+        let base = sys::mmap_shared(len, libc::PROT_READ | libc::PROT_WRITE, self.fd, off)?;
         let c = &mut self.chans[i];
         c.base = base;
         let nr = c.nr_pages;
@@ -542,18 +568,11 @@ impl G2g {
             ring::store(base.add(H_RING_SIZE), ring_size_for(nr), Ordering::Release);
         });
         if wrote.is_err() {
-            return Err((-libc::EPIPE, false));
+            return Err(-libc::EPIPE);
         }
         Self::chan_setup_rings(c);
         let (remote, handle) = (c.remote, c.handle);
-        self.send_ctl(remote, MSG_OPEN, handle, nr, timeout_ms)
-            .map_err(|e| (e, false))?;
-        let mut w = Waiter::new(timeout_ms);
-        while !self.chans[i].ready {
-            self.chan_check(i).map_err(|e| (e, true))?;
-            w.step().map_err(|e| (e, true))?;
-        }
-        Ok(())
+        self.send_ctl(remote, MSG_OPEN, handle, nr, 1000)
     }
 
     /// Maps an offered channel and checks its header against what we expect.

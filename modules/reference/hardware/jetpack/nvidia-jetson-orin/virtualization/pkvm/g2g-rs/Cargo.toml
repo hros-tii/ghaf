@@ -22,3 +22,7 @@ path = "src/bin/g2g-llm-listener.rs"
 
 [profile.release]
 panic = "abort"
+
+[[bin]]
+name = "g2g-broker"
+path = "src/bin/g2g-broker.rs"

@@ -31,7 +31,6 @@ pub mod broker;
 pub mod dice;
 pub mod llm_listener;
 pub mod ring;
-pub mod sha256;
 pub mod sys;
 
 use std::collections::VecDeque;
@@ -41,6 +40,7 @@ use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
 use ring::{guarded, Ring, REC_HDR};
+use sha2::{Digest, Sha256};
 use sys::{Accept, End, Ident, Msg, Offer, PAGE};
 
 pub use sys::Ident as PeerIdent;
@@ -88,7 +88,7 @@ pub fn name_to_ident(auth: &[u8; 64], name: &str) -> Ident {
     buf.extend_from_slice(b"pkvm-g2g-id:");
     buf.extend_from_slice(auth);
     buf.extend_from_slice(name.as_bytes());
-    let d = sha256::sha256(&buf);
+    let d = Sha256::digest(&buf);
     Ident {
         id_lo: u64::from_le_bytes(d[..8].try_into().unwrap()),
         id_hi: u64::from_le_bytes(d[8..16].try_into().unwrap()),
@@ -757,14 +757,14 @@ mod tests {
 
     #[test]
     fn identity_matches_the_definition() {
-        let auth = [0xabu8; 64];
-        let id = super::name_to_ident(&auth, "gui-vm");
-        let mut buf = b"pkvm-g2g-id:".to_vec();
-        buf.extend_from_slice(&auth);
-        buf.extend_from_slice(b"gui-vm");
-        let d = super::sha256::sha256(&buf);
-        assert_eq!(id.id_lo.to_le_bytes(), d[..8]);
-        assert_eq!(id.id_hi.to_le_bytes(), d[8..16]);
+        // SHA-256("pkvm-g2g-id:" || 64 x 0xab || "gui-vm"), computed independently
+        // (Python hashlib); the identity is its first 128 bits, little endian.
+        let id = super::name_to_ident(&[0xabu8; 64], "gui-vm");
+        assert_eq!(
+            (id.id_lo, id.id_hi),
+            (0xb53e3bbf46dc79a6, 0xdfaee4b0044d9d1f)
+        );
+        assert_eq!(id.incarnation, 0);
     }
 }
 

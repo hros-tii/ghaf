@@ -18,12 +18,12 @@ libc = "0.2"
 sha2 = "0.11"
 
 [[bin]]
-name = "g2g-llm-listener"
-path = "src/bin/g2g-llm-listener.rs"
+name = "g2gd"
+path = "src/bin/g2gd.rs"
 
 [profile.release]
 panic = "abort"
 
 [[bin]]
-name = "g2g-broker"
-path = "src/bin/g2g-broker.rs"
+name = "g2g-llm-router"
+path = "src/bin/g2g-llm-router.rs"

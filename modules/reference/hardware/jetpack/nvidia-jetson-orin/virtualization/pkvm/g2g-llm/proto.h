@@ -24,6 +24,7 @@
 
 #define LLM_SERVER		"gui-vm"
 #define LLM_PAGES		512		/* ~1 MiB records each way */
+#define LLM_SERVICE		"llm"		/* the name g2gd offers it under */
 #define LLM_MAGIC		"g2gLLM01"
 #define LLM_MAX_PROMPT		(64u * 1024)
 #define LLM_MAX_MEDIA		(128u << 20)

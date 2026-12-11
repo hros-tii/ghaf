@@ -4,10 +4,10 @@
 // g2g-llm-ask: ask the LLM of the GPU VM over g2g. Prints the answer as it is
 // generated, and the timings on stderr.
 //
-//   g2g-llm-ask [-m image-or-video] [-n max-tokens] [-s server] [-b broker-socket] prompt...
+//   g2g-llm-ask [-m image-or-video] [-n max-tokens] [-s server] [-d g2gd-socket] prompt...
 //
-// It goes through this VM's g2g-broker (g2g-broker.h), so it needs no g2g
-// library and no access to /dev/pkvm-g2g: only to the broker's socket.
+// It asks for the service "llm" through this VM's g2gd (g2gd.h), so it needs
+// no g2g library and no access to /dev/pkvm-g2g: only to g2gd's socket.
 #define _GNU_SOURCE
 #include <errno.h>
 #include <stdint.h>
@@ -16,7 +16,7 @@
 #include <string.h>
 #include <unistd.h>
 
-#include "g2g-broker.h"
+#include "g2gd.h"
 #include "proto.h"
 
 #define IO_MS		300000	/* reading a long video can take a while */
@@ -50,7 +50,7 @@ static int send_all(int c, uint32_t max, const uint8_t *p, size_t len)
 {
 	while (len) {
 		size_t n = len < max ? len : max;
-		int ret = g2g_broker_send(c, p, n);
+		int ret = g2gd_send(c, p, n);
 
 		if (ret)
 			return ret;
@@ -72,16 +72,16 @@ static int ask(int c, uint32_t max, const char *prompt, const uint8_t *media, si
 	if (!buf)
 		return -ENOMEM;
 	memcpy(req.magic, LLM_MAGIC, 8);
-	ret = g2g_broker_send(c, &req, sizeof(req));
+	ret = g2gd_send(c, &req, sizeof(req));
 	if (!ret)
-		ret = g2g_broker_send(c, prompt, req.prompt_len);
+		ret = g2gd_send(c, prompt, req.prompt_len);
 	if (!ret)
 		ret = send_all(c, max, media, mlen);
 	if (ret)
 		goto out;
 
 	for (;;) {
-		ssize_t r = g2g_broker_recv(c, buf, max);
+		ssize_t r = g2gd_recv(c, buf, max);
 		struct llm_done done;
 
 		if (r < 1) {
@@ -116,7 +116,7 @@ out:
 static int usage(void)
 {
 	fprintf(stderr, "usage: g2g-llm-ask [-m image-or-video] [-n max-tokens] [-s server] "
-			"[-b broker-socket] prompt...\n");
+			"[-d g2gd-socket] prompt...\n");
 	return 2;
 }
 
@@ -126,7 +126,7 @@ int llm_ask_main(int argc, char **argv)
 int main(int argc, char **argv)
 #endif
 {
-	const char *broker = NULL, *server = LLM_SERVER, *media_path = NULL;
+	const char *g2gd = NULL, *server = LLM_SERVER, *media_path = NULL;
 	uint32_t max_tokens = LLM_DEFAULT_TOKENS;
 	uint8_t *media = NULL;
 	size_t mlen = 0, plen = 0;
@@ -135,12 +135,12 @@ int main(int argc, char **argv)
 	int opt, ret, c;
 
 	optind = 1;
-	while ((opt = getopt(argc, argv, "m:n:s:b:")) != -1) {
+	while ((opt = getopt(argc, argv, "m:n:s:d:")) != -1) {
 		switch (opt) {
 		case 'm': media_path = optarg; break;
 		case 'n': max_tokens = strtoul(optarg, NULL, 0); break;
 		case 's': server = optarg; break;
-		case 'b': broker = optarg; break;
+		case 'd': g2gd = optarg; break;
 		default: return usage();
 		}
 	}
@@ -165,9 +165,9 @@ int main(int argc, char **argv)
 		}
 	}
 
-	c = g2g_broker_connect(broker, server, LLM_PAGES, IO_MS, &max);
+	c = g2gd_connect(g2gd, server, LLM_SERVICE, LLM_PAGES, IO_MS, &max);
 	if (c < 0) {
-		fprintf(stderr, "no channel to %s: %s\n", server, strerror(-c));
+		fprintf(stderr, "no llm service on %s: %s\n", server, strerror(-c));
 		return 1;
 	}
 	ret = ask(c, max, prompt, media, mlen, max_tokens);

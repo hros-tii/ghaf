@@ -27,10 +27,11 @@
 //! Errors are negative errno values (`-libc::ETIMEDOUT`, `-libc::EPIPE`, ...),
 //! as in libg2g.
 
-pub mod broker;
 pub mod dice;
-pub mod llm_listener;
+pub mod g2gd;
+pub mod llm_router;
 pub mod ring;
+pub mod stream;
 pub mod sys;
 
 use std::collections::VecDeque;
@@ -711,6 +712,27 @@ impl G2g {
             }
             self.chan_check(i)?;
             w.step()?;
+        }
+    }
+
+    /// Has the peer read every record we sent? Close a channel only then (or
+    /// after a timeout): closing tears the rings down at once, and records
+    /// still in flight are lost. Err(-EPIPE) once the channel is gone.
+    pub fn sent_all(&mut self, c: ChanId) -> Result<bool, i32> {
+        let i = self.idx(c);
+        if self.chans[i].dead {
+            return Err(-libc::EPIPE);
+        }
+        let ch = &self.chans[i];
+        let (base, len, tail, pos) = (ch.base, ch.len(), ch.tx.tail, ch.tx.pos);
+        // SAFETY: the peer's tail lies in the live mapping base..base+len.
+        match guarded(base, len, || unsafe { ring::load(tail, Ordering::Acquire) }) {
+            Err(ring::Revoked) => Err(self.chan_lost(i)),
+            Ok(t) if t == pos => Ok(true),
+            Ok(_) => {
+                self.chan_check(i)?;
+                Ok(false)
+            }
         }
     }
 

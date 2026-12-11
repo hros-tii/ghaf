@@ -3,11 +3,14 @@
 #
 # g2g in Rust: a port of libg2g (wire-compatible with the C one) and the
 # services built on it.
-#   bin/g2g-broker        a VM's one g2g process, for its apps (g2g-broker.nix);
-#                         apps use include/g2g-broker.h, no library
-#   bin/g2g-llm-listener  the GPU VM's g2g side of g2g-llm (see g2g-llm.nix)
-# Only dependency: the libc crate. The unit tests (SHA-256 vectors, DICE CBOR,
-# rings against a hostile peer, the SIGBUS guard) run when not cross-compiling.
+#   bin/g2gd            a VM's one g2g process: its apps reach other VMs'
+#                       services through it, and other VMs reach this VM's
+#                       (g2gd.nix). Apps use include/g2gd.h, no library.
+#   bin/g2g-llm-router  the GPU VM's "llm" service: hands each VM's sessions
+#                       to that VM's worker (g2g-llm.nix). No g2g access.
+# Dependencies: the libc and sha2 crates. The unit tests (identities, DICE
+# CBOR, rings against a hostile peer, the SIGBUS guard, socket framing) run
+# when not cross-compiling.
 {
   lib,
   stdenv,

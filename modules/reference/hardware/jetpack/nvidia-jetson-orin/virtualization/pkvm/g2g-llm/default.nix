@@ -4,10 +4,11 @@
 # g2g-llm: the GPU VM's LLM for app VMs over g2g, without HTTP.
 #   out:    bin/g2g-llm-worker    one per client VM: llama.cpp (libllama +
 #                                 libmtmd) with CUDA, its own GPU context
-#   client: bin/g2g-llm-ask       for app VMs; talks to the VM's g2g-broker,
-#                                 so it links nothing but libc
-# The listener, the one process that owns /dev/pkvm-g2g in the GPU VM, is in
-# Rust: ../g2g-rs (g2g-llm-listener). It speaks wire.h with the workers.
+#   client: bin/g2g-llm-ask       for app VMs; asks the VM's g2gd for the
+#                                 service "llm", so it links nothing but libc
+# g2gd and the router that hands each VM's sessions to its worker are in
+# Rust: ../g2g-rs (g2gd, g2g-llm-router). The router speaks wire.h with the
+# workers.
 # llama.cpp's headers come from its source, the same version as its libraries.
 # Its GPU backend (libggml-cuda.so) is loaded at run time from its bin/.
 {

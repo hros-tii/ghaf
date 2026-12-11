@@ -9,7 +9,7 @@
 //   g2g-llm-worker -n vm -m model.gguf -j mmproj.gguf [-c ctx] [-g gpu-layers]
 //                  [-f video-fps] [-s socket]
 //
-// It never touches g2g: the listener (g2g-llm-listener) owns /dev/pkvm-g2g and
+// It never touches g2g: g2gd owns /dev/pkvm-g2g, and the router (g2g-llm-router)
 // passes it this VM's sessions over a unix socket (wire.h). Media is untrusted
 // and decoded here (stb_image, or an ffmpeg subprocess for video), so run it
 // sandboxed.
@@ -31,10 +31,10 @@
 
 static const char *vm;		/* the client VM this worker serves */
 static int sock = -1;
-static uint8_t msg[WIRE_MAX];	/* the last message from the listener */
+static uint8_t msg[WIRE_MAX];	/* the last message from the router */
 static size_t msg_len, msg_off;
 
-/* --- the socket to the listener ---------------------------------------------------- */
+/* --- the socket to the router ---------------------------------------------------- */
 
 /* Sends a record, split if it is too long for one message. */
 static int wsend(char type, const void *data, size_t len)
@@ -54,7 +54,7 @@ static int wsend(char type, const void *data, size_t len)
 	return 0;
 }
 
-/* The next message's type, or -1 if the listener is gone. */
+/* The next message's type, or -1 if the router is gone. */
 static int wrecv(void)
 {
 	ssize_t r = recv(sock, msg, sizeof(msg), 0);
@@ -68,7 +68,7 @@ static int wrecv(void)
 
 /*
  * Reads n bytes of what the client sent. -EPIPE: the client is gone;
- * -ECONNRESET: the listener is gone; -EPROTO: a message out of place.
+ * -ECONNRESET: the router is gone; -EPROTO: a message out of place.
  */
 static int read_data(void *dst, size_t n)
 {
@@ -95,7 +95,7 @@ static int read_data(void *dst, size_t n)
 	return 0;
 }
 
-/* While generating: has the listener said the client is gone? */
+/* While generating: has the router said the client is gone? */
 static int aborted(void)
 {
 	struct pollfd p = { .fd = sock, .events = POLLIN };
@@ -115,7 +115,7 @@ static int aborted(void)
 
 /* --- one session -------------------------------------------------------------------- */
 
-static int lost;	/* the listener is gone */
+static int lost;	/* the router is gone */
 
 static int emit_text(void *arg, const char *piece, size_t len)
 {
@@ -149,7 +149,7 @@ static int fail(int status, const char *fmt, ...)
 	return end(&done);
 }
 
-/* Serves one session. Returns -ECONNRESET if the listener is gone. */
+/* Serves one session. Returns -ECONNRESET if the router is gone. */
 static int session(void)
 {
 	struct llm_req req;
@@ -219,7 +219,7 @@ early:
 
 /* --- main ------------------------------------------------------------------------- */
 
-static int connect_listener(const char *path)
+static int connect_router(const char *path)
 {
 	struct sockaddr_un a = { .sun_family = AF_UNIX };
 	size_t n = strlen(vm);
@@ -234,7 +234,7 @@ static int connect_listener(const char *path)
 		if (!connect(sock, (struct sockaddr *)&a, sizeof(a)))
 			break;
 		if (!tries)
-			fprintf(stderr, "g2g-llm-worker[%s]: waiting for the listener at %s\n", vm, path);
+			fprintf(stderr, "g2g-llm-worker[%s]: waiting for the router at %s\n", vm, path);
 		close(sock);
 		sleep(1);
 	}
@@ -281,7 +281,7 @@ int main(int argc, char **argv)
 	if (engine_init(&o))
 		return 1;
 	for (;;) {
-		if (connect_listener(path))
+		if (connect_router(path))
 			return 1;
 		for (;;) {
 			int t = wrecv();
@@ -292,7 +292,7 @@ int main(int argc, char **argv)
 				break;
 			/* Anything else here belongs to a session that has ended. */
 		}
-		fprintf(stderr, "g2g-llm-worker[%s]: disconnected by the listener; reconnecting\n", vm);
+		fprintf(stderr, "g2g-llm-worker[%s]: disconnected by the router; reconnecting\n", vm);
 		close(sock);
 		sleep(1);	/* a rejected worker must not spin */
 	}

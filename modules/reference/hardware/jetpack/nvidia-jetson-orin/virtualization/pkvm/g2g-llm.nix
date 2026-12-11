@@ -3,24 +3,25 @@
 #
 # The LLM of the GPU VM for app VMs, over g2g, without HTTP.
 #
-#   role = "server": the GPU VM.
-#     g2g-llm.service              the listener (Rust, ./g2g-rs): the only
-#                                  process with g2g (one mailbox per VM).
-#                                  No GPU, no model.
+#   role = "server": the GPU VM. Its g2gd (g2gd.nix) offers the service
+#     "llm" and hands every session to:
+#     g2g-llm.service              the router (Rust, ./g2g-rs): passes each
+#                                  VM's sessions to that VM's worker. No g2g,
+#                                  no GPU, no model.
 #     g2g-llm-worker-<vm>.service  one per client VM in ghaf.g2gLlm.clients:
 #                                  its own user, its own copy of the model on
 #                                  its own CUDA context, no g2g. VMs are served
 #                                  in parallel and never share a process or a
 #                                  GPU context.
 #   role = "client": an app VM. g2g-llm-ask, run by its users (group
-#     g2g-apps), goes through the VM's g2g-broker (g2g-broker.nix): apps
+#     g2g-apps), asks for "llm" through the VM's g2gd (g2gd.nix): apps
 #     never touch /dev/pkvm-g2g, and several can ask at once.
 #
 # The model is not in the image: put model.gguf and mmproj.gguf in
 # /var/lib/g2g-llm, and the workers start as soon as mmproj.gguf appears.
 # Every worker loads its own copy, so GPU memory grows with the client count.
 # Each client VM must also be in the GPU VM's g2g peers file.
-# Not used together with g2g-cuda.nix: the g2g mailbox is one per VM.
+# Not used together with g2g-cuda.nix, which opens /dev/pkvm-g2g itself.
 role:
 {
   config,
@@ -46,7 +47,7 @@ let
   };
 in
 {
-  imports = [ ./g2g-access.nix ] ++ (if role == "client" then [ ./g2g-broker.nix ] else [ ]);
+  imports = [ ./g2gd.nix ];
 
   options.ghaf.g2gLlm.clients = lib.mkOption {
     type = lib.types.listOf (lib.types.strMatching "[a-z0-9-]{1,20}");
@@ -61,15 +62,14 @@ in
 
       users.groups.g2g-llm = { };
       users.users = {
-        # The listener: g2g, but no GPU.
+        # The router: neither g2g nor the GPU.
         g2g-llm = {
           isSystemUser = true;
           group = "g2g-llm";
-          extraGroups = [ "g2g" ];
         };
       }
       # The workers: the GPU, but no g2g. Group g2g-llm lets them read the
-      # model and reach the listener's socket.
+      # model and reach the router's socket.
       // lib.genAttrs (map workerUser clients) (_: {
         isSystemUser = true;
         group = "g2g-llm";
@@ -77,17 +77,24 @@ in
       });
       systemd.tmpfiles.rules = [ "d ${state} 0750 g2g-llm g2g-llm -" ];
 
+      # g2gd reaches the router's sessions socket through group g2g-llm; the
+      # router still takes sessions only from the g2gd user (SO_PEERCRED).
+      ghaf.g2gd = {
+        services.llm = "/run/g2g-llm/sessions.sock";
+        extraGroups = [ "g2g-llm" ];
+      };
+
       systemd.services = {
         g2g-llm = {
-          description = "LLM for app VMs over g2g: the listener";
+          description = "LLM for app VMs over g2g: the router";
           wantedBy = [ "multi-user.target" ];
           serviceConfig = sandbox // {
             ExecStart = lib.concatStringsSep " " (
-              [ "${g2gRs}/bin/g2g-llm-listener" ] ++ map (vm: "-w ${vm}=${workerUser vm}") clients
+              [ "${g2gRs}/bin/g2g-llm-router -d g2gd" ] ++ map (vm: "-w ${vm}=${workerUser vm}") clients
             );
             User = "g2g-llm";
             Group = "g2g-llm";
-            SupplementaryGroups = [ "g2g" ];
+            # /run/g2g-llm/sessions.sock: g2gd connects here.
             # /run/g2g-llm/workers.sock: the workers (group g2g-llm) connect here.
             RuntimeDirectory = "g2g-llm";
             RuntimeDirectoryMode = "0750";

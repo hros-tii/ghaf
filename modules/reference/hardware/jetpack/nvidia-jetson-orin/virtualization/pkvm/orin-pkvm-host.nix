@@ -17,6 +17,7 @@ let
     kernelPatches = config.boot.kernelPatches;
 
     structuredExtraConfig = with lib.kernel; {
+      PKVM_GUEST_TO_GUEST = yes;
       VIRTIO_FS = module;
       VIRTIO_VSOCKETS = module;
       VIRTIO_VSOCKETS_COMMON = module;
@@ -74,6 +75,8 @@ let
   '';
 in
 {
+  imports = [ ./pvmfw-instances.nix ];
+
   _file = ./orin-pkvm-host.nix;
 
   config = lib.mkIf cfg.hypervisor.enable {
@@ -102,9 +105,22 @@ in
       }
     ];
 
+    hardware.nvidia-jetpack.firmware.optee.ftpm.enable = true;
+
+    # pvmfw owned by pKVM: pvmfw-loader fills its region (pvmfw-region-overlay.dts)
+    # before Linux starts.
+    boot.loader.systemd-boot.extraFiles = {
+    # Andre's pvmfw-loader-uefi runs first, then chain-loads systemd-boot.
+    "EFI/BOOT/BOOTAA64.efi" = ./andre-loader/pvmfw-loader.efi;
+    "EFI/pvmfw/pvmfw.bin" = ./pvmfw.bin;
+    "EFI/pvmfw/pvmfw.sig" = ./andre-loader/pvmfw.sig;
+    "EFI/pvmfw/vm.dtbo" = ./andre-loader/vm.dtbo;
+  };
+
     boot.kernelParams = [
       "pkvm.assign_permissive=1"
       "kvm-arm.hyp_iommu_pages=86016" # 0x15000
+      "kvm-arm.host_s2=cma"
     ];
 
     # The Realtek nvidia-oot driver is disabled and replaced by the mainline driver

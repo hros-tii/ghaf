@@ -13,8 +13,9 @@
 //! (default /run/g2g-llm/sessions.sock), and only a peer running as the
 //! g2gd user (`-d`, checked with SO_PEERCRED) is accepted there. Workers
 //! connect to the workers socket, and one is trusted for a VM only if it runs
-//! as that VM's user (`-w`). Workers run in parallel, one session at a time
-//! each; a VM's further sessions wait for its worker.
+//! as that VM's user (`-w`). Workers run in parallel, and each runs as many
+//! of its VM's sessions at once as it has slots (it says how many when it
+//! connects); a VM's further sessions wait for a free slot.
 //!
 //! The router never touches the model or the GPU, and does not interpret
 //! requests: the worker checks them.
@@ -24,8 +25,9 @@
 //! g2g-llm/proto.h, 'E' last.
 //!
 //! With the workers (g2g-llm/wire.h), a SOCK_SEQPACKET socket, each message
-//! starting with a type byte:
-//!   worker -> router: 'H' + VM name once; then per session 'T' 'X' 'E'.
+//! starting with a type byte and, but for the hello, the session's slot:
+//!   worker -> router: 'H' + slot count + VM name once; then per session
+//!                     'T' 'X' 'E'.
 //!   router -> worker: 'S' a session starts; 'D' + bytes from the client;
 //!                     'A' the client is gone (the worker still ends with 'E').
 
@@ -39,7 +41,8 @@ use crate::{strerror, MAX_RECORD};
 
 pub const SESSIONS_SOCKET: &str = "/run/g2g-llm/sessions.sock";
 const WIRE_SOCKET: &str = "/run/g2g-llm/workers.sock";
-const WIRE_MAX: usize = 64 * 1024; // largest worker message, type byte included
+const WIRE_MAX: usize = 64 * 1024; // largest worker message, type and slot bytes included
+const WIRE_MAX_SLOTS: u8 = 8;
 const W_HELLO: u8 = b'H';
 const W_START: u8 = b'S';
 const W_DATA: u8 = b'D';
@@ -52,11 +55,11 @@ const REC_END: u8 = b'E';
 
 const MAX_WORKERS: usize = 16;
 const MAX_SESSIONS: usize = 32;
-const MAX_PER_VM: usize = 4; // sessions one VM may have open or waiting
+const MAX_WAITING: usize = 4; // sessions of one VM waiting for a free slot
 const MAX_CONNS: usize = 8; // worker connections that have not said hello
 const HELLO: Duration = Duration::from_millis(5000);
 const WORKER_WAIT: Duration = Duration::from_millis(120_000); // a worker can take a while to load its model
-const OUT_HIGH: usize = 256 * 1024;
+const OUT_CAP: usize = 4 << 20; // an answer g2gd does not take: its client is stuck
 const IN_CAP: usize = MAX_RECORD + 4;
 
 /// struct llm_done of proto.h: status, n_prompt, n_gen, prompt_ms, gen_ms.
@@ -112,14 +115,14 @@ fn wrecv(fd: c_int, buf: &mut [u8]) -> Result<Option<usize>, i32> {
 struct Worker {
     vm: String,
     uid: u32,
-    fd: Option<c_int>, // None: not connected
-    cur: Option<u64>,  // the session it is serving
+    fd: Option<c_int>,       // None: not connected
+    slots: Vec<Option<u64>>, // the session in each slot, as many as the worker runs at once
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum State {
     Hello,   // waiting for g2gd to say which VM it is
-    Queued,  // waiting for its VM's worker
+    Queued,  // waiting for a free slot of its VM's worker
     Active,  // the worker is serving it
     Aborted, // the client is gone; waiting for the worker's 'E'
     Closing, // the worker is done; flushing to g2gd, then closing
@@ -130,6 +133,7 @@ struct Session {
     s: Stream,
     vm: String,
     w: Option<usize>,
+    slot: u8,
     state: State,
     since: Instant,
     start_pending: bool,
@@ -197,15 +201,17 @@ impl Router {
         if let Some(fd) = self.workers[w].fd.take() {
             close_fd(fd);
         }
-        let Some(sid) = self.workers[w].cur.take() else {
-            return;
-        };
-        let Some(i) = self.sess(sid) else { return };
-        if self.sessions[i].state == State::Active {
-            let vm = self.workers[w].vm.clone();
-            self.fail(i, -libc::EIO, &format!("the worker for {vm} failed"));
-        } else {
-            self.sessions[i].done = true; // aborted: the client is gone anyway
+        let vm = self.workers[w].vm.clone();
+        for sid in std::mem::take(&mut self.workers[w].slots)
+            .into_iter()
+            .flatten()
+        {
+            let Some(i) = self.sess(sid) else { continue };
+            if self.sessions[i].state == State::Active {
+                self.fail(i, -libc::EIO, &format!("the worker for {vm} failed"));
+            } else {
+                self.sessions[i].done = true; // aborted: the client is gone anyway
+            }
         }
     }
 
@@ -257,9 +263,9 @@ impl Router {
         let n = self
             .sessions
             .iter()
-            .filter(|x| !x.done && x.w == Some(w) && x.state != State::Closing)
+            .filter(|x| !x.done && x.w == Some(w) && x.state == State::Queued)
             .count();
-        if n >= MAX_PER_VM {
+        if n >= MAX_WAITING {
             let vm = self.workers[w].vm.clone();
             self.fail(i, -libc::EBUSY, &format!("too many requests from {vm}"));
             return true;
@@ -278,11 +284,14 @@ impl Router {
             self.sessions[i].done = true; // gone before it started
             return true;
         }
-        if self.workers[w].fd.is_some() && self.workers[w].cur.is_none() {
+        let free = self.workers[w].slots.iter().position(|x| x.is_none());
+        if let (Some(_), Some(slot)) = (self.workers[w].fd, free) {
             let s = &mut self.sessions[i];
             s.state = State::Active;
+            s.slot = slot as u8;
             s.start_pending = true;
-            self.workers[w].cur = Some(s.id);
+            self.workers[w].slots[slot] = Some(s.id);
+            self.log(Some(&self.sessions[i]), &format!("slot {slot}"));
             self.step_active(i);
             return true;
         }
@@ -305,7 +314,7 @@ impl Router {
             return false;
         };
         if self.sessions[i].start_pending {
-            match wsend(fd, &[W_START]) {
+            match wsend(fd, &[W_START, self.sessions[i].slot]) {
                 Ok(()) => {
                     self.sessions[i].start_pending = false;
                     progress = true;
@@ -337,9 +346,10 @@ impl Router {
                     continue;
                 }
             }
-            let k = (s.input.len() - s.in_off).min(WIRE_MAX - 1);
+            let k = (s.input.len() - s.in_off).min(WIRE_MAX - 2);
             self.wbuf.clear();
             self.wbuf.push(W_DATA);
+            self.wbuf.push(s.slot);
             self.wbuf
                 .extend_from_slice(&s.input[s.in_off..s.in_off + k]);
             match wsend(fd, &self.wbuf) {
@@ -370,7 +380,7 @@ impl Router {
         let Some(fd) = self.workers[w].fd else {
             return false;
         };
-        match wsend(fd, &[W_ABORT]) {
+        match wsend(fd, &[W_ABORT, self.sessions[i].slot]) {
             Ok(()) => {
                 self.sessions[i].abort_pending = false;
                 true
@@ -383,54 +393,72 @@ impl Router {
         }
     }
 
+    /// Everything the worker has sent so far: it is always read, so one
+    /// session's slow client cannot hold up the other slots.
     fn handle_worker(&mut self, w: usize) {
-        let Some(fd) = self.workers[w].fd else { return };
         let mut buf = std::mem::take(&mut self.wbuf);
         buf.resize(WIRE_MAX, 0);
-        let r = wrecv(fd, &mut buf);
-        let res = match r {
-            Ok(None) => Ok(None),
-            Ok(Some(0)) => Err("disconnected".to_owned()),
-            Ok(Some(n)) => Ok(Some(n)),
-            Err(e) => Err(strerror(-e)),
-        };
-        let n = match res {
-            Ok(None) => {
-                self.wbuf = buf;
-                return;
+        while let Some(fd) = self.workers[w].fd {
+            let n = match wrecv(fd, &mut buf) {
+                Ok(None) => break,
+                Ok(Some(0)) => {
+                    self.worker_down(w, "disconnected");
+                    break;
+                }
+                Ok(Some(n)) => n,
+                Err(e) => {
+                    self.worker_down(w, &strerror(-e));
+                    break;
+                }
+            };
+            if let Err(why) = self.worker_record(w, &buf[..n]) {
+                self.worker_down(w, why);
+                break;
             }
-            Err(why) => {
-                self.wbuf = buf;
-                self.worker_down(w, &why);
-                return;
-            }
-            Ok(Some(n)) => n,
-        };
-        let typ = buf[0];
-        let Some(i) = self.workers[w].cur.and_then(|id| self.sess(id)) else {
-            self.wbuf = buf;
-            self.worker_down(w, "sent a record outside a session");
-            return;
+        }
+        self.wbuf = buf;
+    }
+
+    fn worker_record(&mut self, w: usize, m: &[u8]) -> Result<(), &'static str> {
+        let (typ, slot) = match m {
+            [t, s, ..] => (*t, *s as usize),
+            _ => return Err("sent a message that is too short"),
         };
         if typ != REC_TEXT && typ != REC_ERROR && typ != REC_END {
-            self.wbuf = buf;
-            self.worker_down(w, "sent a record of an unknown type");
-            return;
+            return Err("sent a record of an unknown type");
         }
+        let i = self.workers[w]
+            .slots
+            .get(slot)
+            .copied()
+            .flatten()
+            .and_then(|id| self.sess(id))
+            .ok_or("sent a record for a slot with no session")?;
         let s = &mut self.sessions[i];
         if s.state == State::Active {
-            s.s.push_frame(&buf[..n]);
+            let mut r = Vec::with_capacity(m.len() - 1);
+            r.push(typ);
+            r.extend_from_slice(&m[2..]);
+            s.s.push_frame(&r);
         }
         if typ == REC_END {
-            self.workers[w].cur = None;
+            self.workers[w].slots[slot] = None;
             if s.state == State::Active {
                 s.input = Vec::new();
                 s.state = State::Closing;
             } else {
                 s.done = true;
             }
+        } else if s.state == State::Active && s.s.unsent() > OUT_CAP {
+            self.log(
+                Some(&self.sessions[i]),
+                "its client does not read the answer: stopping it",
+            );
+            let s = &mut self.sessions[i];
+            s.state = State::Aborted;
+            s.abort_pending = true;
         }
-        self.wbuf = buf;
+        Ok(())
     }
 
     fn handle_hello(&mut self, ci: usize) {
@@ -442,12 +470,13 @@ impl Router {
             Err(_) => 0,
         };
         self.conns.swap_remove(ci);
-        if n < 2 || buf[0] != W_HELLO || n > 64 {
+        if n < 3 || buf[0] != W_HELLO || n > 2 + 63 || !(1..=WIRE_MAX_SLOTS).contains(&buf[1]) {
             self.log(None, "a worker connection without a hello: dropped");
             close_fd(fd);
             return;
         }
-        let name = String::from_utf8_lossy(&buf[1..n]).into_owned();
+        let n_slots = buf[1] as usize;
+        let name = String::from_utf8_lossy(&buf[2..n]).into_owned();
         let mut cred: libc::ucred = unsafe { std::mem::zeroed() };
         let mut cl = std::mem::size_of::<libc::ucred>() as libc::socklen_t;
         // SAFETY: SO_PEERCRED fills a ucred.
@@ -484,9 +513,13 @@ impl Router {
             return;
         }
         self.workers[w].fd = Some(fd);
+        self.workers[w].slots = vec![None; n_slots];
         self.log(
             None,
-            &format!("worker for {name} connected (pid {})", cred.pid),
+            &format!(
+                "worker for {name} connected (pid {}), {n_slots} session(s) at once",
+                cred.pid
+            ),
         );
     }
 }
@@ -550,7 +583,7 @@ pub fn run(args: &[String]) -> i32 {
                         vm: vm.to_owned(),
                         uid,
                         fd: None,
-                        cur: None,
+                        slots: Vec::new(),
                     });
                     Ok(())
                 }),
@@ -629,6 +662,7 @@ pub fn run(args: &[String]) -> i32 {
                 s: Stream::new(fd),
                 vm: String::new(),
                 w: None,
+                slot: 0,
                 state: State::Hello,
                 since: Instant::now(),
                 start_pending: false,
@@ -668,14 +702,9 @@ pub fn run(args: &[String]) -> i32 {
         let mut pw = Vec::new();
         for (wi, w) in r.workers.iter().enumerate() {
             let Some(fd) = w.fd else { continue };
-            // Read the next record only when g2gd keeps up.
-            let busy = w
-                .cur
-                .and_then(|id| r.sessions.iter().find(|s| s.id == id))
-                .is_some_and(|s| s.state == State::Active && s.s.unsent() >= OUT_HIGH);
             pfd.push(libc::pollfd {
                 fd,
-                events: if busy { 0 } else { libc::POLLIN },
+                events: libc::POLLIN,
                 revents: 0,
             });
             pw.push(wi);

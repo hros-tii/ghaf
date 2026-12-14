@@ -17,7 +17,7 @@
 }:
 stdenv.mkDerivation {
   pname = "g2g-llm";
-  version = "0.3";
+  version = "0.4";
   src = ./.;
   outputs = [
     "out"

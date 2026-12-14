@@ -12,7 +12,9 @@
 #                                  its own user, its own copy of the model on
 #                                  its own CUDA context, no g2g. VMs are served
 #                                  in parallel and never share a process or a
-#                                  GPU context.
+#                                  GPU context. Each worker runs up to
+#                                  ghaf.g2gLlm.parallel of its VM's requests
+#                                  at once, batched on its one model copy.
 #   role = "client": an app VM. g2g-llm-ask, run by its users (group
 #     g2g-apps), asks for "llm" through the VM's g2gd (g2gd.nix): apps
 #     never touch /dev/pkvm-g2g, and several can ask at once.
@@ -33,7 +35,7 @@ let
   g2gLlm = pkgs.callPackage ./g2g-llm { };
   g2gRs = pkgs.callPackage ./g2g-rs { };
   state = "/var/lib/g2g-llm";
-  inherit (config.ghaf.g2gLlm) clients;
+  inherit (config.ghaf.g2gLlm) clients parallel;
   workerUser = vm: "g2g-llm-w-${vm}";
   sandbox = {
     PrivateNetwork = true;
@@ -53,6 +55,16 @@ in
     type = lib.types.listOf (lib.types.strMatching "[a-z0-9-]{1,20}");
     default = [ "admin-vm" ];
     description = "Client VMs that may ask the GPU VM's LLM; each gets its own worker.";
+  };
+
+  options.ghaf.g2gLlm.parallel = lib.mkOption {
+    type = lib.types.ints.between 1 8;
+    default = 2;
+    description = ''
+      Requests from one client VM that its worker answers at once. They share
+      the worker's one copy of the model; each has its own context, so the
+      KV cache grows with this number.
+    '';
   };
 
   config = lib.mkMerge [
@@ -123,7 +135,7 @@ in
             # Media from the VM is untrusted and decoded here (stb_image,
             # ffmpeg): no network, no g2g, nothing writable.
             serviceConfig = sandbox // {
-              ExecStart = "${g2gLlm}/bin/g2g-llm-worker -n ${vm} -m ${state}/model.gguf -j ${state}/mmproj.gguf";
+              ExecStart = "${g2gLlm}/bin/g2g-llm-worker -n ${vm} -p ${toString parallel} -m ${state}/model.gguf -j ${state}/mmproj.gguf";
               User = workerUser vm;
               Group = "g2g-llm";
               SupplementaryGroups = [ "video" ];

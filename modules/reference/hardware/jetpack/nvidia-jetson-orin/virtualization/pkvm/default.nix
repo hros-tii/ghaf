@@ -3,8 +3,13 @@
 {
   config,
   lib,
+  inputs,
   ...
 }:
+let
+  # g2gd and the LLM over g2g: the g2g-tools flake input.
+  g2g = inputs.g2g-tools.nixosModules;
+in
 {
   _file = ./default.nix;
 
@@ -55,7 +60,7 @@
           netvm.extraModules = [
             guestConfig
             (import ./pvmfw-vm.nix "net-vm")
-            (import ./g2g-llm.nix "client")
+            g2g.g2g-llm-client
             {
               microvm.kernelParams = [
                 "ignore_loglevel"
@@ -67,7 +72,7 @@
           adminvm.extraModules = [
             guestConfig
             (import ./pvmfw-vm.nix "admin-vm")
-            (import ./g2g-llm.nix "client")
+            g2g.g2g-llm-client
             {
               microvm.kernelParams = [
                 "ignore_loglevel"
@@ -79,7 +84,7 @@
           guivm.extraModules = [
             guestConfig
             (import ./pvmfw-vm.nix "gui-vm")
-            (import ./g2g-llm.nix "server")
+            g2g.g2g-llm-server
             { ghaf.g2gLlm.clients = [ "admin-vm" "net-vm" ]; }
             {
               microvm.kernelParams = [

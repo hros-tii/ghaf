@@ -315,6 +315,26 @@
         "type": "github"
       }
     },
+    "g2g-tools": {
+      "inputs": {
+        "nixpkgs": [
+          "nixpkgs"
+        ]
+      },
+      "locked": {
+        "lastModified": 1797261155,
+        "narHash": "sha256-1x1lcAEkiqKAerqQOym9s/VXAgZ+KJaT9GoSL0lMYLc=",
+        "owner": "tiiuae",
+        "repo": "g2g-tools",
+        "rev": "11786cee73b56b513053f746ced196c7481da231",
+        "type": "github"
+      },
+      "original": {
+        "owner": "tiiuae",
+        "repo": "g2g-tools",
+        "type": "github"
+      }
+    },
     "ghaf-crosvm": {
       "flake": false,
       "locked": {
@@ -771,6 +791,7 @@
         "flake-parts": "flake-parts",
         "flake-root": "flake-root",
         "flake-utils": "flake-utils",
+        "g2g-tools": "g2g-tools",
         "ghaf-crosvm": "ghaf-crosvm",
         "ghaf-device-manager": "ghaf-device-manager",
         "ghafpkgs": "ghafpkgs",

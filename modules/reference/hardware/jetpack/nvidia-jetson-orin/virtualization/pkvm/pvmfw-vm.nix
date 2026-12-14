@@ -47,10 +47,9 @@ let
         python3 ${avbtool} info_image --image $out/Image
       '';
 
-  # Guest-to-guest agent and its whitelist. Both ride in the initrd, which the
-  # AVB footer covers; the rootfs is not authenticated. Static, so it loads
-  # nothing from the guest's /nix/store at run time.
-  g2gEcho = pkgs.pkgsStatic.callPackage ./libg2g { };
+  # The g2g whitelist. It rides in the initrd, which the AVB footer covers;
+  # the rootfs is not authenticated. The g2g tools themselves (g2gd, ...)
+  # come from the g2g-tools flake input.
   g2gPeers = pkgs.writeText "g2g-peers" ''
     # The VMs this one exchanges guest-to-guest messages with.
     admin-vm
@@ -68,29 +67,20 @@ in
     "--device-tree-overlay"
     "/persist/pvmfw/${name}/instance_id.dtbo"
   ];
-  environment.systemPackages = [
-    (pkgs.callPackage ./g2g-demo { })
-    (pkgs.callPackage ./g2g-cuda { })
-  ];
-
-  # Stage 1 copies the agent and the peers out of the signed initrd into /run,
-  # which systemd keeps across switch-root.
+  # Stage 1 copies the peers out of the signed initrd into /run, which
+  # systemd keeps across switch-root.
   boot.initrd.systemd.storePaths = [
-    "${g2gEcho}/bin/g2g-echo"
     g2gPeers
     "${pkgs.coreutils}/bin/install"
   ];
   boot.initrd.systemd.services.g2g-stage = {
-    description = "Copy g2g-echo and the g2g peers out of the signed initrd";
+    description = "Copy the g2g peers out of the signed initrd";
     wantedBy = [ "initrd.target" ];
     before = [ "initrd-switch-root.target" ];
     unitConfig.DefaultDependencies = false;
     serviceConfig = {
       Type = "oneshot";
-      ExecStart = [
-        "${pkgs.coreutils}/bin/install -D -m 0500 ${g2gEcho}/bin/g2g-echo /run/g2g/g2g-echo"
-        "${pkgs.coreutils}/bin/install -D -m 0400 ${g2gPeers} /run/g2g/peers"
-      ];
+      ExecStart = "${pkgs.coreutils}/bin/install -D -m 0400 ${g2gPeers} /run/g2g/peers";
     };
   };
 

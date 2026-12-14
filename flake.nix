@@ -158,6 +158,12 @@
       inputs.nixpkgs.follows = "nixpkgs";
     };
 
+    # g2g: services between protected pKVM VMs (g2gd, the LLM over g2g)
+    g2g-tools = {
+      url = "github:tiiuae/g2g-tools";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
+
     logseald = {
       url = "github:tiiuae/ghaf-logseald";
       inputs.nixpkgs.follows = "nixpkgs";

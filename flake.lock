@@ -781,6 +781,30 @@
         "type": "github"
       }
     },
+    "pvmfw-loader-uefi": {
+      "inputs": {
+        "nixpkgs": [
+          "nixpkgs"
+        ],
+        "rust-overlay": [
+          "rust-overlay"
+        ]
+      },
+      "locked": {
+        "lastModified": 1797509531,
+        "narHash": "sha256-DFM1WGOKNiJ/zYNmEpUABffC02eLDMAmCwsG5fEz82M=",
+        "owner": "tiiuae",
+        "repo": "pvmfw-loader-uefi",
+        "rev": "a7473fd753cb73abfadb35eb82d6d598dc10d420",
+        "type": "github"
+      },
+      "original": {
+        "owner": "tiiuae",
+        "ref": "ghaf/agx1-test",
+        "repo": "pvmfw-loader-uefi",
+        "type": "github"
+      }
+    },
     "root": {
       "inputs": {
         "ci-test-automation": "ci-test-automation",
@@ -808,6 +832,7 @@
         "nixpkgs": "nixpkgs_2",
         "pkgs-by-name-for-flake-parts": "pkgs-by-name-for-flake-parts",
         "preservation": "preservation",
+        "pvmfw-loader-uefi": "pvmfw-loader-uefi",
         "rust-overlay": "rust-overlay",
         "secure-ab-build-config": "secure-ab-build-config",
         "srvos": "srvos",

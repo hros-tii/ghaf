@@ -215,6 +215,15 @@
       url = "github:nix-community/preservation";
     };
 
+    # The UEFI app that checks and loads pKVM's pvmfw (Orin pKVM)
+    pvmfw-loader-uefi = {
+      url = "github:tiiuae/pvmfw-loader-uefi?ref=ghaf/agx1-test";
+      inputs = {
+        nixpkgs.follows = "nixpkgs";
+        rust-overlay.follows = "rust-overlay";
+      };
+    };
+
     # Some nice tips and tricks for NixOS configurations
     srvos = {
       url = "github:nix-community/srvos";

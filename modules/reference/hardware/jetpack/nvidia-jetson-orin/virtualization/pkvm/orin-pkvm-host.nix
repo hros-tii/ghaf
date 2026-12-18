@@ -16,7 +16,13 @@ let
   # pKVM. Built on the build machine: the loader is a UEFI app, and pvmfw-pack
   # runs there.
   pvmfwLoader = inputs.pvmfw-loader-uefi;
-  loaderPkgs = pvmfwLoader.packages.${pkgs.stdenv.buildPlatform.system};
+  loaderPkgs = pvmfwLoader.lib.packagesFor pkgs.stdenv.buildPlatform.system {
+    # The key the loader trusts for pvmfw.sig (its SHA-512 is pvmfw's DICE
+    # authority). TEST ONLY, like the signature below.
+    pvmfwKey = pvmfwLoader.testKey.public;
+    # The OP-TEE PTA when Ghaf's OP-TEE is built with it (below), else the fTPM.
+    udsSource = if cfg.pvmfwLoader.udsFromPta then "pta" else "tpm";
+  };
   # TODO: still a binary, built from tiiuae/pvmfw-standalone ghaf/orin-master.
   pvmfwBin = ./pvmfw.bin;
   # The devices pvmfw may give the pVMs (GPU, MGBE0); see the .dts.
@@ -127,6 +133,12 @@ in
     ];
 
     hardware.nvidia-jetpack.firmware.optee.ftpm.enable = true;
+    # tiiuae/jetson-tos: the pvmfw UDS PTA, an overlay NVIDIA's OP-TEE build
+    # takes through NV_OPTEE_DIR. It needs CFG_REE_STATE, which the fTPM above
+    # already turns on.
+    hardware.nvidia-jetpack.firmware.optee.extraMakeFlags = lib.mkIf cfg.pvmfwLoader.udsFromPta [
+      "NV_OPTEE_DIR=${inputs.jetson-tos}/optee"
+    ];
 
     # pvmfw owned by pKVM: pvmfw-loader fills its region (pvmfw-region-overlay.dts)
     # before Linux starts.

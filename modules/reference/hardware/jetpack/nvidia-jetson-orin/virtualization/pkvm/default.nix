@@ -27,6 +27,14 @@ in
         apply = lib.unique;
         description = "Platform devices assignable to virtual guests on a pKVM-enabled system";
       };
+
+      pvmfwLoader.udsFromPta = lib.mkEnableOption ''
+        the pvmfw-loader UDS from the OP-TEE PTA in tiiuae/jetson-tos (derived
+        from the HUK and locked before the OS runs) instead of the fTPM. It
+        builds the PTA into Ghaf's OP-TEE and the loader for it together.
+        Changing it changes every pVM's DICE secrets, so their instance.img
+        must be recreated
+      '';
     };
 
     ghaf.guest.hardening = {

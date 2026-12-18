@@ -224,6 +224,12 @@
       };
     };
 
+    # Our changes to the Orin Trusted OS (the pvmfw UDS PTA), not a flake
+    jetson-tos = {
+      url = "github:tiiuae/jetson-tos";
+      flake = false;
+    };
+
     # Some nice tips and tricks for NixOS configurations
     srvos = {
       url = "github:nix-community/srvos";

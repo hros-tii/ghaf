@@ -1,0 +1,165 @@
+// SPDX-FileCopyrightText: 2022-2026 TII (SSRC) and the Ghaf contributors
+// SPDX-License-Identifier: Apache-2.0
+/dts-v1/;
+/plugin/;
+
+/*
+ * pvmfw VM DTBO (config entry 2) for the AGX Orin: GPU and MGBE0. pvmfw takes one
+ * VM DTBO for every VM and keeps only the devices a VM's crosvm DT assigns, so the
+ * GPU VM and net-vm share this file. pvmfw rebuilds the guest
+ * DT from its template and only adds devices described here: each /host node
+ * names the physical reg/iommus pvmfw checks against pKVM (DEV_REQ_MMIO /
+ * DEV_REQ_DMA) before overlaying the matching &{/} node. Nodes without a /host
+ * entry (bpmp, carveouts, fuse) are only kept as phandle dependencies of an
+ * assigned device. SIDs are in the hypervisor's encoding, (stream mask << 16) | SID,
+ * which is what DEV_REQ_DMA returns. Guest nodes mirror gpu-passthrough.dts and
+ * ethernet-passthrough.dts. Host values for MGBE0 are from agx3's DT: SMMU
+ * 0x12000000, SID 0x6. crosvm supplies <interrupts>, pvmfw copies them as is.
+ * Build: dtc -@ -I dts -O dtb.
+ */
+
+/ {
+	host {
+		#address-cells = <0x2>;
+		#size-cells = <0x2>;
+
+		gpu {
+			reg = <0x0 0x17000000 0x0 0x01000000>,
+			      <0x0 0x18000000 0x0 0x01000000>,
+			      <0x0 0x03b41000 0x0 0x00001000>;
+			iommus = <&smmu_12000000 0x7f80007f>;
+			android,pvmfw,target = <&ga10b>;
+		};
+
+		host1x {
+			reg = <0x0 0x13e00000 0x0 0x00010000>,
+			      <0x0 0x13e10000 0x0 0x00010000>,
+			      <0x0 0x13e40000 0x0 0x00010000>,
+			      <0x0 0x13ef0000 0x0 0x00060000>;
+			iommus = <&smmu_8000000 0x7f800027>;
+			android,pvmfw,target = <&host1x>;
+		};
+
+		/*
+		 * Same physical stream as the GPU (SMMU 0x12000000, SID 0x7f) and not a
+		 * DMA master, so no <iommus>: pvmfw rejects duplicated physical IOMMUs.
+		 */
+		host1x-syncpt {
+			reg = <0x0 0x60000000 0x0 0x04000000>;
+			android,pvmfw,target = <&host1x_syncpt>;
+		};
+
+		mgbe0 {
+			reg = <0x0 0x06800000 0x0 0x00010000>,
+			      <0x0 0x06810000 0x0 0x00010000>,
+			      <0x0 0x068a0000 0x0 0x00010000>,
+			      <0x0 0x068d0000 0x0 0x00010000>;
+			iommus = <&smmu_12000000 0x7f800006>;
+			android,pvmfw,target = <&mgbe0>;
+		};
+
+		smmu_12000000: iommu@12000000 {
+			#iommu-cells = <0x1>;
+			android,pvmfw,token = <0x0 0x12000000>;
+		};
+
+		smmu_8000000: iommu@8000000 {
+			#iommu-cells = <0x1>;
+			android,pvmfw,token = <0x0 0x08000000>;
+		};
+	};
+};
+
+&{/} {
+	bpmp: bpmp {
+		compatible = "nvidia,tegra-bpmp-virtio";
+		#clock-cells = <1>;
+		#reset-cells = <1>;
+		#power-domain-cells = <1>;
+	};
+
+	host1x: host1x@13e00000 {
+		compatible = "nvidia,tegra234-host1x";
+		reg = <0x0 0x13e00000 0x0 0x00010000>,
+		      <0x0 0x13e10000 0x0 0x00010000>,
+		      <0x0 0x13e40000 0x0 0x00010000>,
+		      <0x0 0x13ef0000 0x0 0x00060000>;
+		reg-names = "common", "hypervisor", "vm", "actmon";
+		interrupts = <0x0 116 0x4>, <0x0 117 0x4>, <0x0 118 0x4>, <0x0 119 0x4>,
+			     <0x0 120 0x4>, <0x0 121 0x4>, <0x0 122 0x4>, <0x0 123 0x4>,
+			     <0x0 124 0x4>;
+		interrupt-names = "syncpt0", "syncpt1", "syncpt2", "syncpt3", "syncpt4",
+				  "syncpt5", "syncpt6", "syncpt7", "host1x";
+		clocks = <&bpmp 46>, <&bpmp 1>;
+		clock-names = "host1x", "actmon";
+		status = "okay";
+	};
+
+	tegra_carveouts: tegra-carveouts {
+		compatible = "nvidia,carveouts";
+		status = "okay";
+	};
+
+	efuse: fuse@3810000 {
+		compatible = "nvidia,tegra234-efuse";
+		reg = <0x0 0x03810000 0x0 0x00010000>;
+		status = "disabled";
+	};
+
+	host1x_syncpt: host1x-syncpt@60000000 {
+		compatible = "nvidia,dummy";
+		reg = <0x0 0x60000000 0x0 0x04000000>;
+		status = "okay";
+	};
+
+	ga10b: gpu@17000000 {
+		compatible = "nvidia,ga10b";
+		reg = <0x0 0x17000000 0x0 0x01000000>,
+		      <0x0 0x18000000 0x0 0x01000000>,
+		      <0x0 0x03b41000 0x0 0x00001000>;
+		interrupts = <0x0 112 0x4>, <0x0 113 0x4>, <0x0 114 0x4>, <0x0 115 0x4>;
+		interrupt-names = "stall0", "stall1", "stall2", "nonstall";
+		clocks = <&bpmp 304>, <&bpmp 41>, <&bpmp 236>;
+		clock-names = "sysclk", "gpc0clk", "gpc1clk";
+		resets = <&bpmp 19>;
+		power-domains = <&bpmp 35>;
+		nvidia,bpmp = <&bpmp>;
+		/* No driver reads this: it makes pvmfw keep these nodes as dependencies. */
+		pvmfw,dependencies = <&tegra_carveouts>, <&efuse>;
+		dma-coherent;
+		status = "okay";
+	};
+
+	mgbe0: ethernet@6800000 {
+		compatible = "nvidia,tegra234-mgbe";
+		reg = <0x0 0x06800000 0x0 0x00010000>,
+		      <0x0 0x06810000 0x0 0x00010000>,
+		      <0x0 0x068a0000 0x0 0x00010000>,
+		      <0x0 0x068d0000 0x0 0x00010000>;
+		reg-names = "hypervisor", "mac", "xpcs", "macsec-base";
+		interrupts = <0x0 384 0x4>;
+		clocks = <&bpmp 373>, <&bpmp 374>, <&bpmp 375>, <&bpmp 376>,
+			 <&bpmp 377>, <&bpmp 380>, <&bpmp 381>;
+		clock-names = "rx-pcs", "tx", "tx-pcs", "mac-divider",
+			      "mac", "mgbe", "ptp-ref";
+		resets = <&bpmp 46>, <&bpmp 45>;
+		reset-names = "mac", "pcs";
+		power-domains = <&bpmp 18>;
+		phy-mode = "10gbase-r";
+		phy-handle = <&mgbe0_phy>;
+		dma-coherent;
+		status = "okay";
+
+		mdio {
+			compatible = "snps,dwmac-mdio";
+			#address-cells = <1>;
+			#size-cells = <0>;
+
+			mgbe0_phy: phy@0 {
+				compatible = "ethernet-phy-ieee802.3-c45";
+				reg = <0>;
+				#phy-cells = <0>;
+			};
+		};
+	};
+};

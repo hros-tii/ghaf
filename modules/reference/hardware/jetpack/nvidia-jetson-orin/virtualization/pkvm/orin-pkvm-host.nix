@@ -5,10 +5,37 @@
   lib,
   pkgs,
   self,
+  inputs,
   ...
 }:
 let
   cfg = config.ghaf.host.kernel.hardening;
+
+  # pvmfw's files on the ESP. pvmfw-loader (the tiiuae/pvmfw-loader-uefi
+  # input) checks pvmfw.sig over pvmfw.bin and the VM DTBO, then hands pvmfw to
+  # pKVM. Built on the build machine: the loader is a UEFI app, and pvmfw-pack
+  # runs there.
+  pvmfwLoader = inputs.pvmfw-loader-uefi;
+  loaderPkgs = pvmfwLoader.lib.packagesFor pkgs.stdenv.buildPlatform.system {
+    # The key the loader trusts for pvmfw.sig (its SHA-512 is pvmfw's DICE
+    # authority). TEST ONLY, like the signature below.
+    pvmfwKey = pvmfwLoader.testKey.public;
+    # The OP-TEE PTA when Ghaf's OP-TEE is built with it (below), else the fTPM.
+    udsSource = if cfg.pvmfwLoader.udsFromPta then "pta" else "tpm";
+  };
+  # TODO: still a binary, built from tiiuae/pvmfw-standalone ghaf/orin-master.
+  pvmfwBin = ./pvmfw.bin;
+  # The devices pvmfw may give the pVMs (GPU, MGBE0); see the .dts.
+  vmDtbo = pkgs.runCommand "pvmfw-vm.dtbo" { nativeBuildInputs = [ pkgs.buildPackages.dtc ]; } ''
+    dtc -@ -I dts -O dtb -o $out ${./orin-vm-dtbo.dts}
+  '';
+  # TEST ONLY: signed with the loader's public test key, which the loader
+  # trusts when built without a key of its own (and warns about at boot). The
+  # key's SHA-512 is pvmfw's DICE authority, so a real key changes every pVM's
+  # identity; and a real private key must never be used in a Nix build.
+  pvmfwSig = pkgs.runCommand "pvmfw.sig" { nativeBuildInputs = [ loaderPkgs.pvmfw-pack ]; } ''
+    pvmfw-pack sign ${pvmfwLoader.testKey.private} ${pvmfwBin} $out ${vmDtbo}
+  '';
 
   kernelDrv = pkgs.callPackage ./packages/linux-pkvm-jetson {
     argsOverride.defconfig = "debug_defconfig";
@@ -17,6 +44,7 @@ let
     kernelPatches = config.boot.kernelPatches;
 
     structuredExtraConfig = with lib.kernel; {
+      PKVM_GUEST_TO_GUEST = yes;
       VIRTIO_FS = module;
       VIRTIO_VSOCKETS = module;
       VIRTIO_VSOCKETS_COMMON = module;
@@ -74,6 +102,8 @@ let
   '';
 in
 {
+  imports = [ ./pvmfw-instances.nix ];
+
   _file = ./orin-pkvm-host.nix;
 
   config = lib.mkIf cfg.hypervisor.enable {
@@ -102,9 +132,28 @@ in
       }
     ];
 
+    hardware.nvidia-jetpack.firmware.optee.ftpm.enable = true;
+    # tiiuae/jetson-tos: the pvmfw UDS PTA, an overlay NVIDIA's OP-TEE build
+    # takes through NV_OPTEE_DIR. It needs CFG_REE_STATE, which the fTPM above
+    # already turns on.
+    hardware.nvidia-jetpack.firmware.optee.extraMakeFlags = lib.mkIf cfg.pvmfwLoader.udsFromPta [
+      "NV_OPTEE_DIR=${inputs.jetson-tos}/optee"
+    ];
+
+    # pvmfw owned by pKVM: pvmfw-loader fills its region (pvmfw-region-overlay.dts)
+    # before Linux starts.
+    boot.loader.systemd-boot.extraFiles = {
+    # pvmfw-loader runs first, then chain-loads systemd-boot.
+    "EFI/BOOT/BOOTAA64.efi" = "${loaderPkgs.pvmfw-loader}/pvmfw-loader.efi";
+    "EFI/pvmfw/pvmfw.bin" = pvmfwBin;
+    "EFI/pvmfw/pvmfw.sig" = pvmfwSig;
+    "EFI/pvmfw/vm.dtbo" = vmDtbo;
+  };
+
     boot.kernelParams = [
       "pkvm.assign_permissive=1"
       "kvm-arm.hyp_iommu_pages=86016" # 0x15000
+      "kvm-arm.host_s2=cma"
     ];
 
     # The Realtek nvidia-oot driver is disabled and replaced by the mainline driver

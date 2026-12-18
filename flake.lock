@@ -315,6 +315,26 @@
         "type": "github"
       }
     },
+    "g2g-tools": {
+      "inputs": {
+        "nixpkgs": [
+          "nixpkgs"
+        ]
+      },
+      "locked": {
+        "lastModified": 1797261155,
+        "narHash": "sha256-1x1lcAEkiqKAerqQOym9s/VXAgZ+KJaT9GoSL0lMYLc=",
+        "owner": "tiiuae",
+        "repo": "g2g-tools",
+        "rev": "11786cee73b56b513053f746ced196c7481da231",
+        "type": "github"
+      },
+      "original": {
+        "owner": "tiiuae",
+        "repo": "g2g-tools",
+        "type": "github"
+      }
+    },
     "ghaf-crosvm": {
       "flake": false,
       "locked": {
@@ -560,6 +580,22 @@
         "type": "github"
       }
     },
+    "jetson-tos": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1794215573,
+        "narHash": "sha256-dVunaKfSO7xqqXi2FsviFRoL2XDvc3JL/pTKjPGa/n0=",
+        "owner": "tiiuae",
+        "repo": "jetson-tos",
+        "rev": "8ab11768d78a04243c8764f445358a06b44801f5",
+        "type": "github"
+      },
+      "original": {
+        "owner": "tiiuae",
+        "repo": "jetson-tos",
+        "type": "github"
+      }
+    },
     "logseald": {
       "inputs": {
         "nixpkgs": [
@@ -761,6 +797,30 @@
         "type": "github"
       }
     },
+    "pvmfw-loader-uefi": {
+      "inputs": {
+        "nixpkgs": [
+          "nixpkgs"
+        ],
+        "rust-overlay": [
+          "rust-overlay"
+        ]
+      },
+      "locked": {
+        "lastModified": 1797602169,
+        "narHash": "sha256-8cp3wjEnG8xMmer0krHlj86rGM1jPkjGp38kyu8ckjE=",
+        "owner": "tiiuae",
+        "repo": "pvmfw-loader-uefi",
+        "rev": "dba09f2160b8c7382466a523c69f38c4a36af1fc",
+        "type": "github"
+      },
+      "original": {
+        "owner": "tiiuae",
+        "ref": "ghaf/agx1-test",
+        "repo": "pvmfw-loader-uefi",
+        "type": "github"
+      }
+    },
     "root": {
       "inputs": {
         "ci-test-automation": "ci-test-automation",
@@ -771,6 +831,7 @@
         "flake-parts": "flake-parts",
         "flake-root": "flake-root",
         "flake-utils": "flake-utils",
+        "g2g-tools": "g2g-tools",
         "ghaf-crosvm": "ghaf-crosvm",
         "ghaf-device-manager": "ghaf-device-manager",
         "ghafpkgs": "ghafpkgs",
@@ -779,6 +840,7 @@
         "gp-gui": "gp-gui",
         "gpu-partition-manager": "gpu-partition-manager",
         "jetpack-nixos": "jetpack-nixos",
+        "jetson-tos": "jetson-tos",
         "logseald": "logseald",
         "microvm": "microvm",
         "nix-store-veritysetup-generator": "nix-store-veritysetup-generator",
@@ -787,6 +849,7 @@
         "nixpkgs": "nixpkgs_2",
         "pkgs-by-name-for-flake-parts": "pkgs-by-name-for-flake-parts",
         "preservation": "preservation",
+        "pvmfw-loader-uefi": "pvmfw-loader-uefi",
         "rust-overlay": "rust-overlay",
         "secure-ab-build-config": "secure-ab-build-config",
         "srvos": "srvos",

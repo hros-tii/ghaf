@@ -22,6 +22,7 @@
   grafana-alloy = import ./grafana-alloy { inherit prev; };
   intel-gpu-tools = import ./intel-gpu-tools { inherit prev; };
   libsForQt5 = import ./libsForQt5 { inherit prev; };
+  llama-cpp-cuda = import ./llama-cpp-cuda { inherit prev; };
   mbrola-voices = import ./mbrola-voices { inherit prev; };
   ollama-cuda = import ./ollama-cuda { inherit prev; };
   osquery-with-hostname = import ./osquery-with-hostname { inherit prev; };

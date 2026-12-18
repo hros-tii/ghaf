@@ -3,8 +3,13 @@
 {
   config,
   lib,
+  inputs,
   ...
 }:
+let
+  # g2gd and the LLM over g2g: the g2g-tools flake input.
+  g2g = inputs.g2g-tools.nixosModules;
+in
 {
   _file = ./default.nix;
 
@@ -22,6 +27,14 @@
         apply = lib.unique;
         description = "Platform devices assignable to virtual guests on a pKVM-enabled system";
       };
+
+      pvmfwLoader.udsFromPta = lib.mkEnableOption ''
+        the pvmfw-loader UDS from the OP-TEE PTA in tiiuae/jetson-tos (derived
+        from the HUK and locked before the OS runs) instead of the fTPM. It
+        builds the PTA into Ghaf's OP-TEE and the loader for it together.
+        Changing it changes every pVM's DICE secrets, so their instance.img
+        must be recreated
+      '';
     };
 
     ghaf.guest.hardening = {
@@ -52,9 +65,40 @@
           # and any leftover sliver would be ordinary non-identity memory.
           guivm.mem = 13312;
 
-          netvm.extraModules = [ guestConfig ];
-          adminvm.extraModules = [ guestConfig ];
-          guivm.extraModules = [ guestConfig ];
+          netvm.extraModules = [
+            guestConfig
+            (import ./pvmfw-vm.nix "net-vm")
+            g2g.g2g-llm-client
+            {
+              microvm.kernelParams = [
+                "ignore_loglevel"
+                "earlycon=uart8250,mmio,0x3f8"
+                "keep_bootcon"
+              ];
+            }
+          ];
+          adminvm.extraModules = [
+            guestConfig
+            (import ./pvmfw-vm.nix "admin-vm")
+            g2g.g2g-llm-client
+            {
+              microvm.kernelParams = [
+                "ignore_loglevel"
+                "earlycon=uart8250,mmio,0x3f8"
+                "keep_bootcon"
+              ];
+            }
+          ];
+          guivm.extraModules = [
+            guestConfig
+            (import ./pvmfw-vm.nix "gui-vm")
+            g2g.g2g-llm-server
+            { ghaf.g2gLlm.clients = [ "admin-vm" "net-vm" ]; }
+            {
+              microvm.kernelParams = [
+              ];
+            }
+          ];
         };
         appvms = {
           chromium.extraModules = [ guestConfig ];

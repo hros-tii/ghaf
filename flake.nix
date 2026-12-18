@@ -158,6 +158,12 @@
       inputs.nixpkgs.follows = "nixpkgs";
     };
 
+    # g2g: services between protected pKVM VMs (g2gd, the LLM over g2g)
+    g2g-tools = {
+      url = "github:tiiuae/g2g-tools";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
+
     logseald = {
       url = "github:tiiuae/ghaf-logseald";
       inputs.nixpkgs.follows = "nixpkgs";
@@ -207,6 +213,21 @@
     # For preserving data across NixOS rebuilds
     preservation = {
       url = "github:nix-community/preservation";
+    };
+
+    # The UEFI app that checks and loads pKVM's pvmfw (Orin pKVM)
+    pvmfw-loader-uefi = {
+      url = "github:tiiuae/pvmfw-loader-uefi?ref=ghaf/agx1-test";
+      inputs = {
+        nixpkgs.follows = "nixpkgs";
+        rust-overlay.follows = "rust-overlay";
+      };
+    };
+
+    # Our changes to the Orin Trusted OS (the pvmfw UDS PTA), not a flake
+    jetson-tos = {
+      url = "github:tiiuae/jetson-tos";
+      flake = false;
     };
 
     # Some nice tips and tricks for NixOS configurations
